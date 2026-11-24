@@ -44,3 +44,14 @@ notificationRouter.post(
     res.json({ ok: true });
   }),
 );
+
+// DELETE /api/notifications — clear (delete) all of the caller's notifications,
+// so the "Clear all" action empties the Activity list for good instead of just
+// marking rows read (which a refresh would bring right back).
+notificationRouter.delete(
+  '/',
+  asyncHandler(async (req, res) => {
+    await prisma.notification.deleteMany({ where: { userId: req.user!.id } });
+    res.json({ ok: true });
+  }),
+);

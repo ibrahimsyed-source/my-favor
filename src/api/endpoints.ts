@@ -216,6 +216,8 @@ export const createThreadApi = (withUserId: string) =>
 export const getNotificationsApi = () => apiRequest<{ notifications: AppNotification[] }>('/api/notifications', { auth: true });
 export const markNotificationReadApi = (id: string) => apiRequest<{ ok: boolean }>(`/api/notifications/${id}/read`, { method: 'POST', auth: true });
 export const markAllNotificationsReadApi = () => apiRequest<{ ok: boolean }>('/api/notifications/read-all', { method: 'POST', auth: true });
+// Delete every notification for the caller (the "Clear all" action).
+export const clearNotificationsApi = () => apiRequest<{ ok: boolean }>('/api/notifications', { method: 'DELETE', auth: true });
 
 // --- moderation ---
 export const reportUserApi = (userId: string, reason?: string) =>

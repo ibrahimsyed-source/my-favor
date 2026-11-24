@@ -68,11 +68,10 @@ const PERM_PROMPT_KEY = 'myfavor.pushPermPromptShown';
 // card; the newest unread one also pops as the full-screen alert over the
 // dimmed list, exactly like the Match/Cancellation Alert Notification frames.
 export function Notifications({ navigation }: any) {
-  const { notifications, markNotificationRead, markAllNotificationsRead, refreshNotifications, activeMemberFavor, activePalFavor, user, refreshActive } = useStore();
+  const { notifications, markNotificationRead, clearAllNotifications, refreshNotifications, activeMemberFavor, activePalFavor, user, refreshActive } = useStore();
   // Anchor relative timestamps to the real clock so a day-old item reads "1d",
   // not "5m" relative to the newest notification.
   const now = Date.now();
-  const hasUnread = notifications.some((n) => !n.read);
 
   // The store's refreshNotifications() swallows network errors, so a probe of
   // the same endpoint (run in parallel) tells us whether the fetch actually
@@ -164,14 +163,14 @@ export function Notifications({ navigation }: any) {
     <SafeAreaView style={{ flex: 1, backgroundColor: '#FFFFFF' }} edges={['top']}>
       <TopBar title="Notifications" onBack={navigation.canGoBack() ? navigation.goBack : undefined} />
 
-      {hasUnread ? (
+      {notifications.length > 0 ? (
         <TouchableOpacity
-          onPress={markAllNotificationsRead}
+          onPress={clearAllNotifications}
           accessibilityRole="button"
-          accessibilityLabel="Mark all notifications as read"
+          accessibilityLabel="Clear all notifications"
           style={{ alignSelf: 'flex-end', paddingHorizontal: tokens.spacing.lg, paddingVertical: 10 }}
         >
-          <Text style={styles.markAll}>Mark all read</Text>
+          <Text style={styles.markAll}>Clear all</Text>
         </TouchableOpacity>
       ) : null}
 

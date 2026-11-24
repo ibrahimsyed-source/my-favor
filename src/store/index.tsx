@@ -17,7 +17,7 @@ import {
   getCardsApi, addCardApi, removeCardApi, getTransactionsApi, getEarningsApi, cashoutApi,
   getPaymentsConfigApi, createSetupCheckoutApi, syncCardsApi, connectOnboardApi, connectStatusApi,
   getThreadsApi, getMessagesApi, sendMessageApi, createThreadApi,
-  getNotificationsApi, markNotificationReadApi, markAllNotificationsReadApi,
+  getNotificationsApi, markNotificationReadApi, clearNotificationsApi,
   reportUserApi, blockUserApi, unblockUserApi, getBlockedApi,
 } from '../api/endpoints';
 
@@ -239,7 +239,7 @@ interface StoreValue {
   // notifications
   notifications: AppNotification[];
   markNotificationRead: (id: string) => void;
-  markAllNotificationsRead: () => void;
+  clearAllNotifications: () => void;
   refreshNotifications: () => Promise<void>;
 }
 
@@ -1370,9 +1370,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     if (!id.startsWith('local_')) void markNotificationReadApi(id).catch(() => undefined);
   }, []);
 
-  const markAllNotificationsRead = useCallback(() => {
-    setNotifications((n) => n.map((x) => ({ ...x, read: true })));
-    void markAllNotificationsReadApi().catch(() => undefined);
+  // "Clear all" — empty the Activity list entirely (including client-only local_
+  // rows), and delete the server rows so a refresh doesn't bring them back.
+  const clearAllNotifications = useCallback(() => {
+    setNotifications([]);
+    void clearNotificationsApi().catch(() => undefined);
   }, []);
 
   const refreshNotifications = useCallback(async () => {
@@ -1431,7 +1433,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       cards, addCard, removeCard, transactions, earnings, cashOut,
       paymentsLive, startAddCard, syncCards, connectOnboard, connectStatus,
       threads, messagesFor, sendMessage, retrySendMessage, refreshMessages, loadEarlierMessages, refreshThreads, openThreadWith,
-      notifications, markNotificationRead, markAllNotificationsRead, refreshNotifications,
+      notifications, markNotificationRead, clearAllNotifications, refreshNotifications,
     }),
     [user, restoring, maintenance, updateRequired, suspended, recheckConfig, signup, verifyOtp, submitVetting, login, logout, deleteAccount, updateProfile, changePassword, setRole, setStatus,
       setNotifyFavors, setPalRadius, setPalHome, acceptPalAgreement,
@@ -1440,7 +1442,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       blockUser, unblockUser, cards, addCard, removeCard, transactions, earnings, cashOut,
       paymentsLive, startAddCard, syncCards, connectOnboard, connectStatus,
       threads, messagesFor, sendMessage, retrySendMessage,
-      refreshMessages, loadEarlierMessages, refreshThreads, openThreadWith, notifications, markNotificationRead, markAllNotificationsRead, refreshNotifications]
+      refreshMessages, loadEarlierMessages, refreshThreads, openThreadWith, notifications, markNotificationRead, clearAllNotifications, refreshNotifications]
   );
 
   return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;

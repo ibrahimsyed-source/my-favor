@@ -1169,16 +1169,9 @@ export const SideDrawer = ({ navigation }: any) => {
               <Ionicons name="wallet-outline" size={21} color={ink} />
             </DrawerRow>
           ) : (
-            <>
-              {/* Directory of vetted pals (profiles + reviews) — the member can
-                  book a specific pal for their open favor from here. */}
-              <DrawerRow label="Browse Favor Pals" color={ink} onPress={() => go('ProviderResults')}>
-                <Ionicons name="people-outline" size={21} color={ink} />
-              </DrawerRow>
-              <DrawerRow label="Payment" color={ink} onPress={() => go('Payment')}>
-                <Ionicons name="card" size={20} color={ink} />
-              </DrawerRow>
-            </>
+            <DrawerRow label="Payment" color={ink} onPress={() => go('Payment')}>
+              <Ionicons name="card" size={20} color={ink} />
+            </DrawerRow>
           )}
 
           <View style={{ flex: 1 }} />
