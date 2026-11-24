@@ -391,7 +391,9 @@ export function Negotiate({ navigation }: any) {
   const fontsLoaded = usePoppinsRegular();
   const [desc, setDesc] = useState(s.draftFavor?.description ?? '');
   const [priceText, setPriceText] = useState(
-    s.draftFavor?.tier === 'negotiate' && s.draftFavor.price != null ? String(s.draftFavor.price) : ''
+    // Prefill a member-set price (custom, or a legacy 'negotiate' draft).
+    (s.draftFavor?.tier === 'custom' || s.draftFavor?.tier === 'negotiate') && s.draftFavor.price != null
+      ? String(s.draftFavor.price) : ''
   );
 
   // Comma decimals ("12,50") normalized, rounded to cents. STRICT shape first:
@@ -408,8 +410,10 @@ export function Negotiate({ navigation }: any) {
   const canNext = priceValid && desc.trim().length > 0;
   const onNext = () => {
     if (!canNext) return;
-    // NO hours on the draft: negotiate favors are priced directly now.
-    s.setDraft({ tier: 'negotiate', price, description: desc.trim() });
+    // A custom favor: the member names the price directly (no hours). Pals can
+    // accept it or send a counter. Handled identically to the legacy 'negotiate'
+    // tier everywhere downstream.
+    s.setDraft({ tier: 'custom', price, description: desc.trim() });
     // Same order-agnostic hop as FavorDescription: skip the address screen when
     // the member already confirmed one from Home's "Where to?".
     navigation.navigate(s.draftFavor?.location ? 'FavorSummary' : 'ConfirmAddress');
@@ -419,7 +423,7 @@ export function Negotiate({ navigation }: any) {
 
   return (
     <LightScreen>
-      <TopBar title="Negotiate Your Favor" onBack={navigation.canGoBack() ? navigation.goBack : undefined} />
+      <TopBar title="Custom Favor" onBack={navigation.canGoBack() ? navigation.goBack : undefined} />
       <ScrollView contentContainerStyle={{ flexGrow: 1, paddingHorizontal: 24, paddingBottom: 24 }} keyboardShouldPersistTaps="handled">
         <Text style={[styles.h1, { marginTop: 40 }]}>Name your price</Text>
         <Text style={[styles.leadText, { marginTop: 16 }]}>

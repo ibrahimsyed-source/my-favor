@@ -598,14 +598,15 @@ function MemberHome({ navigation }: any) {
           })}
         </View>
 
-        {/* ---- NEGOTIATE ------------------------------------------------- */}
+        {/* ---- CUSTOM FAVOR (member sets their own price) ----------------- */}
         <TouchableOpacity
           activeOpacity={0.85}
           onPress={() => { startFresh(); navigation.navigate('Negotiate'); }}
           accessibilityRole="button"
+          accessibilityLabel="Create a custom favor and set your own price"
           style={styles.negotiateBtn}
         >
-          <Text style={styles.negotiateText}>NEGOTIATE YOUR FAVOR</Text>
+          <Text style={styles.negotiateText}>CUSTOM FAVOR</Text>
         </TouchableOpacity>
 
         {/* ---- LOCATION -------------------------------------------------- */}
