@@ -181,11 +181,8 @@ function FormField({
 // ---------------------------------------------------------------------------
 export function Payment({ navigation }: any) {
   const { cards, removeCard } = useStore();
-  const [stage, setStage] = useState<'list' | 'choose' | 'verify' | 'code'>('list');
+  const [stage, setStage] = useState<'list' | 'choose'>('list');
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
-  const [code, setCode] = useState<string[]>(['', '', '', '']);
-  const [codeError, setCodeError] = useState<string | null>(null);
-  const codeRefs = useRef<Array<TextInput | null>>([]);
 
   const cardLabel = (c: { brand: string; last4: string }) =>
     `${c.brand.charAt(0).toUpperCase() + c.brand.slice(1)} *${c.last4}`; // "Visa *4242"
@@ -193,54 +190,16 @@ export function Payment({ navigation }: any) {
   const pendingCard = cards.find((c) => c.id === pendingDeleteId);
 
   // The add-card chain lives in component state, so the Android hardware back
-  // button must step BACK A STAGE (code → verify → choose → list) instead of
-  // popping the whole Payment screen and losing the user's place.
+  // button must step back to the list instead of popping the whole Payment
+  // screen and losing the user's place.
   useEffect(() => {
     if (stage === 'list') return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      setCodeError(null);
-      if (stage === 'code') {
-        setCode(['', '', '', '']);
-        setStage('verify');
-      } else if (stage === 'verify') {
-        setStage('choose');
-      } else {
-        setStage('list');
-      }
+      setStage('list');
       return true;
     });
     return () => sub.remove();
   }, [stage]);
-
-  const handleCode = (i: number, t: string) => {
-    const d = t.replace(/\D/g, '').slice(-1);
-    setCode((prev) => {
-      const next = [...prev];
-      next[i] = d;
-      return next;
-    });
-    if (codeError) setCodeError(null);
-    if (d && i < 3) codeRefs.current[i + 1]?.focus();
-  };
-
-  const verifyCode = () => {
-    if (code.join('').length < 4) {
-      // A visible no-op reads as a broken button — tell them what's missing.
-      setCodeError('Enter all 4 digits of the code.');
-      return;
-    }
-    // mock 2FA: any 4 digits pass
-    setStage('list');
-    setCode(['', '', '', '']);
-    setCodeError(null);
-    navigation.navigate('AddCard');
-  };
-
-  const resendCode = () => {
-    setCode(['', '', '', '']);
-    setCodeError(null);
-    codeRefs.current[0]?.focus();
-  };
 
   return (
     <Screen padded={false}>
@@ -321,7 +280,7 @@ export function Payment({ navigation }: any) {
             <TouchableOpacity
               activeOpacity={0.7}
               style={s.row}
-              onPress={() => setStage('verify')}
+              onPress={() => { setStage('list'); navigation.navigate('AddCard'); }}
               accessibilityRole="button"
               accessibilityLabel="Credit or debit card"
             >
@@ -332,58 +291,6 @@ export function Payment({ navigation }: any) {
             <View style={s.divider} />
           </View>
         </>
-      )}
-
-      {stage === 'verify' && (
-        // Device Verification #1357:17714 — no top bar in the frame
-        <ScrollView contentContainerStyle={s.centerWrap} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <Image source={require('../../assets/img/logo.png')} style={s.logo} />
-          <Text style={[s.bigTitle, { marginTop: 88 }]}>Verify Device</Text>
-          <Text style={s.centerCopy}>
-            Before we can add a card payment{'\n'}we need to verify your device.
-          </Text>
-          <V2Button title="VERIFY MY DEVICE" onPress={() => setStage('code')} style={{ marginTop: 24 }} />
-        </ScrollView>
-      )}
-
-      {stage === 'code' && (
-        // Device Verification Code #1357:17757
-        <ScrollView contentContainerStyle={s.centerWrap} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <Image source={require('../../assets/img/logo.png')} style={s.logo} />
-          <Text style={[s.bigTitle, { marginTop: 88 }]}>Verification Code</Text>
-          <Text style={s.centerCopy}>
-            We sent a code to your device.{'\n'}Please enter the code here.
-          </Text>
-          <View style={s.codeRow}>
-            {code.map((d, i) => (
-              <TextInput
-                key={i}
-                ref={(r) => { codeRefs.current[i] = r; }}
-                style={s.codeBox}
-                value={d}
-                onChangeText={(t) => handleCode(i, t)}
-                onKeyPress={({ nativeEvent }) => {
-                  if (nativeEvent.key === 'Backspace' && !code[i] && i > 0) codeRefs.current[i - 1]?.focus();
-                }}
-                keyboardType="number-pad"
-                maxLength={1}
-                accessibilityLabel={`Verification digit ${i + 1}`}
-              />
-            ))}
-          </View>
-          {/* Frame renders a typographic apostrophe (Didn’t), not a straight quote */}
-          <Text style={s.resendAsk}>{'Didn’t receive a code?'}</Text>
-          <TouchableOpacity onPress={resendCode} hitSlop={8} accessibilityRole="button" accessibilityLabel="Resend code">
-            <Text style={s.resendLink}>Resend</Text>
-          </TouchableOpacity>
-          {codeError ? (
-            <View accessibilityLiveRegion="polite" style={[s.errorRow, { marginTop: 24, marginBottom: 0 }]}>
-              <Ionicons name="alert-circle" size={18} color={palette.brand} style={{ marginRight: 6 }} />
-              <Text style={s.errorText}>{codeError}</Text>
-            </View>
-          ) : null}
-          <V2Button title="VERIFY" onPress={verifyCode} style={{ marginTop: codeError ? 16 : 40, marginBottom: 32 }} />
-        </ScrollView>
       )}
 
       <V2Confirm

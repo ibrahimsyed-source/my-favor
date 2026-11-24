@@ -1,8 +1,9 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../db';
 import { validate } from '../lib/validate';
-import { asyncHandler, notFound, AppError } from '../lib/errors';
+import { asyncHandler, notFound, conflict, AppError } from '../lib/errors';
 import { authenticate } from '../middleware/authenticate';
 import { publicUser, publicPal } from '../lib/serialize';
 import { PAL_RADIUS_MIN, PAL_RADIUS_MAX } from '../lib/geo';
@@ -28,13 +29,20 @@ profileRouter.get(
   }),
 );
 
-// PATCH /api/profile/me — update editable profile fields only. Identity-bearing
-// and stat fields (email, phone, role, rating, verified, passwordHash) are NOT
-// updatable here, so a client can't escalate or impersonate.
+// PATCH /api/profile/me — update editable profile fields. Email and phone are
+// editable by the owner (same validation as signup; both are @unique, so a
+// collision with another account is rejected as a 409 below). Stat/authz fields
+// (role, rating, verified, passwordHash) remain NOT updatable here, so a client
+// can't escalate or impersonate.
 const updateSchema = z
   .object({
     firstName: z.string().trim().min(1).max(80),
     lastName: z.string().trim().min(1).max(80),
+    // Same shape as the signup schema. Changing email changes the address OTP
+    // codes are sent to at the next login — validated + unique, but not
+    // re-verified here (a future OTP-on-change flow would prove ownership).
+    email: z.string().trim().toLowerCase().email().max(200),
+    phone: z.string().trim().min(7).max(32),
     avatar: z.string().url().max(2000),
     bio: z.string().max(500),
     city: z.string().max(120),
@@ -72,8 +80,22 @@ profileRouter.patch(
   validate({ body: updateSchema }),
   asyncHandler(async (req, res) => {
     const data = req.body as z.infer<typeof updateSchema>;
-    const user = await prisma.user.update({ where: { id: req.user!.id }, data });
-    res.json({ user: publicUser(user) });
+    try {
+      const user = await prisma.user.update({ where: { id: req.user!.id }, data });
+      res.json({ user: publicUser(user) });
+    } catch (err) {
+      // Unique-constraint violation on email/phone — tell the user which one.
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        const target = err.meta?.target;
+        const field = Array.isArray(target) ? target[0] : String(target ?? '');
+        throw conflict(
+          field.includes('phone')
+            ? 'That phone number is already in use by another account.'
+            : 'That email is already in use by another account.',
+        );
+      }
+      throw err;
+    }
   }),
 );
 

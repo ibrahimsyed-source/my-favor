@@ -853,12 +853,11 @@ export const EditProfile = ({ navigation }: any) => {
   const [firstName, setFirstName] = useState(u?.firstName ?? '');
   const [lastName, setLastName] = useState(u?.lastName ?? '');
   const [bio, setBio] = useState(u?.bio ?? '');
-  // Email & phone are identity-bearing and CANNOT be changed via PATCH
-  // /profile/me — the server schema is .strict() and would 400 the whole save.
-  // Show them read-only (below) instead of as free-edit fields that falsely
-  // report "Success" while silently discarding the change.
-  const email = u?.email ?? '';
-  const phone = u?.phone ?? '';
+  // Email & phone are now editable by the owner (PATCH /profile/me accepts them,
+  // validated + unique server-side). Changing email changes where login OTP
+  // codes are sent next time.
+  const [email, setEmail] = useState(u?.email ?? '');
+  const [phone, setPhone] = useState(u?.phone ?? '');
   const [homeAddress, setHomeAddress] = useState(u?.homeAddress ?? '');
   const [city, setCity] = useState(u?.city ?? '');
   const [stateName, setStateName] = useState(u?.state ?? '');
@@ -887,10 +886,7 @@ export const EditProfile = ({ navigation }: any) => {
     }
   };
 
-  // First SAVE (after Zip Code) — profile fields only.
-  // NOTE: email and phone are identity-bearing and intentionally NOT updatable
-  // via PATCH /profile/me (the server schema is .strict() and rejects them, so
-  // including them 400s the whole save). Send only the editable fields.
+  // First SAVE (after Zip Code) — profile fields incl. email + phone.
   const saveProfile = async () => {
     if (savingProfile) return;
     // A photo still uploading has no hosted URL yet — saving now would drop it
@@ -911,11 +907,27 @@ export const EditProfile = ({ navigation }: any) => {
       });
       return;
     }
+    // Validate email + phone client-side (mirrors the server) so a typo gets a
+    // clear message instead of a generic 400.
+    const emailTrim = email.trim().toLowerCase();
+    const phoneTrim = phone.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailTrim)) {
+      setModal({ title: 'Couldn’t Save Changes', message: 'Enter a valid email address.' });
+      return;
+    }
+    if (phoneTrim.replace(/\D/g, '').length < 7) {
+      setModal({ title: 'Couldn’t Save Changes', message: 'Enter a valid phone number.' });
+      return;
+    }
     setSavingProfile(true);
     try {
       await s.updateProfile({
         firstName, lastName, bio,
         homeAddress, city, state: stateName, zip,
+        // Only send email/phone when actually changed (keeps the patch minimal
+        // and avoids a needless unique-check on an unchanged value).
+        ...(emailTrim !== (u?.email ?? '') ? { email: emailTrim } : {}),
+        ...(phoneTrim !== (u?.phone ?? '') ? { phone: phoneTrim } : {}),
         // The avatar is uploaded to a hosted https URL the moment it is picked
         // (pickAndUploadImage), so it rides in the same PATCH as the text
         // fields; an unchanged avatar is omitted to keep the patch minimal.
@@ -1013,11 +1025,11 @@ export const EditProfile = ({ navigation }: any) => {
           </View>
 
           <View style={st.fieldWrap}>
-            <LightField label="Email Address" value={email} editable={false} keyboardType="email-address" autoCapitalize="none" dark={dark} note="Contact account support to change your email." />
+            <LightField label="Email Address" value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" dark={dark} note="Changing this updates where your login codes are sent." />
           </View>
 
           <View style={st.fieldWrap}>
-            <PhoneField value={phone} editable={false} dark={dark} note="Contact account support to change your phone number." />
+            <PhoneField value={phone} onChangeText={setPhone} dark={dark} />
           </View>
 
           <View style={st.fieldWrap}>
