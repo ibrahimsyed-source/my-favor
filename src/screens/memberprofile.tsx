@@ -3,6 +3,7 @@ import { View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Avatar } from '../components';
+import { SocialLinks } from '../components/SocialLinks';
 import { getMemberApi, getMemberReviewsApi, MemberProfile as MemberProfileData } from '../api/endpoints';
 import { Review } from '../types';
 
@@ -128,6 +129,14 @@ export const MemberProfile = ({ navigation, route }: any) => {
               <Text style={st.bio}>{member.bio}</Text>
             </View>
           ) : null}
+
+          <SocialLinks
+            instagram={member.instagram}
+            tiktok={member.tiktok}
+            twitter={member.twitter}
+            socialLink={member.socialLink}
+            dark
+          />
 
           <View style={st.sheet}>
             <Text style={st.sectionTitle}>Reviews from Favor Pals</Text>

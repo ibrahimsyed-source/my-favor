@@ -862,6 +862,10 @@ export const EditProfile = ({ navigation }: any) => {
   const [city, setCity] = useState(u?.city ?? '');
   const [stateName, setStateName] = useState(u?.state ?? '');
   const [zip, setZip] = useState(u?.zip ?? '');
+  const [instagram, setInstagram] = useState(u?.instagram ?? '');
+  const [tiktok, setTiktok] = useState(u?.tiktok ?? '');
+  const [twitter, setTwitter] = useState(u?.twitter ?? '');
+  const [socialLink, setSocialLink] = useState(u?.socialLink ?? '');
   const [currentPw, setCurrentPw] = useState('');
   const [newPw, setNewPw] = useState('');
   const [avatar, setAvatar] = useState(u?.avatar);
@@ -924,6 +928,8 @@ export const EditProfile = ({ navigation }: any) => {
       await s.updateProfile({
         firstName, lastName, bio,
         homeAddress, city, state: stateName, zip,
+        // Socials are optional; always sent (trimmed) so emptying one clears it.
+        instagram: instagram.trim(), tiktok: tiktok.trim(), twitter: twitter.trim(), socialLink: socialLink.trim(),
         // Only send email/phone when actually changed (keeps the patch minimal
         // and avoids a needless unique-check on an unchanged value).
         ...(emailTrim !== (u?.email ?? '') ? { email: emailTrim } : {}),
@@ -1043,6 +1049,22 @@ export const EditProfile = ({ navigation }: any) => {
 
           <View style={st.fieldWrap}>
             <LightField label="Zip Code" value={zip} onChangeText={setZip} keyboardType="number-pad" dark={dark} />
+          </View>
+
+          <Txt style={{ fontFamily: 'Poppins_500Medium', fontSize: 13, marginTop: 10, marginBottom: 2, color: dark ? D.sub : '#68707F' }}>
+            Socials (optional) — help people get to know you
+          </Txt>
+          <View style={st.fieldWrap}>
+            <LightField label="Instagram" value={instagram} onChangeText={setInstagram} placeholder="username or link" autoCapitalize="none" dark={dark} />
+          </View>
+          <View style={st.fieldWrap}>
+            <LightField label="TikTok" value={tiktok} onChangeText={setTiktok} placeholder="username or link" autoCapitalize="none" dark={dark} />
+          </View>
+          <View style={st.fieldWrap}>
+            <LightField label="X (Twitter)" value={twitter} onChangeText={setTwitter} placeholder="username or link" autoCapitalize="none" dark={dark} />
+          </View>
+          <View style={st.fieldWrap}>
+            <LightField label="Other link" value={socialLink} onChangeText={setSocialLink} placeholder="any profile or website" autoCapitalize="none" dark={dark} />
           </View>
 
           <Cta title="SAVE" onPress={saveProfile} loading={savingProfile} dark={dark} style={{ marginTop: 10 }} />

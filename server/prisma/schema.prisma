@@ -36,6 +36,12 @@ model User {
   state        String?
   zip          String?
   homeAddress  String?
+  // Optional social links (handle OR full URL — normalized to a URL when opened)
+  // so others can get a more personal sense of who someone is. All opt-in.
+  instagram    String?
+  tiktok       String?
+  twitter      String? // X
+  socialLink   String? // any other link (Snapchat, LinkedIn, personal site, …)
   role         String  @default("member") // "member" | "pal"
   status       String  @default("online") // "online" | "invisible" | "offline"
   verified     Boolean @default(false)

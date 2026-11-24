@@ -49,6 +49,12 @@ const updateSchema = z
     state: z.string().max(120),
     zip: z.string().max(20),
     homeAddress: z.string().max(300),
+    // Optional social links — handle or URL; empty string clears one. Shown to
+    // others on the public profile views.
+    instagram: z.string().trim().max(200),
+    tiktok: z.string().trim().max(200),
+    twitter: z.string().trim().max(200),
+    socialLink: z.string().trim().max(200),
     // Pal discovery preferences (Group 8). The home anchor drives distance
     // filtering of the new-favor fan-out and the /incoming feed; notifyFavors is
     // the master alerts switch. All own-profile; never exposed to other users.
@@ -281,6 +287,10 @@ profileRouter.get(
         bio: member.bio ?? undefined,
         city: member.city ?? undefined,
         state: member.state ?? undefined,
+        instagram: member.instagram || undefined,
+        tiktok: member.tiktok || undefined,
+        twitter: member.twitter || undefined,
+        socialLink: member.socialLink || undefined,
         memberRating: member.memberRating,
         completedFavors,
         memberSince: member.createdAt.getTime(),

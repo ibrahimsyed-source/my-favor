@@ -12,6 +12,7 @@ import { GEOCODE_FALLBACK } from '../lib/geocode';
 import { useSheetDrag } from '../lib/useSheetDrag';
 import { useStore } from '../store';
 import { getPalReviewsApi, getPalsApi } from '../api/endpoints';
+import { SocialLinks } from '../components/SocialLinks';
 import { Review } from '../types';
 
 // ---------------------------------------------------------------------------
@@ -78,6 +79,7 @@ type DirPal = {
   id: string; firstName: string; lastName: string; avatar?: string; bio?: string;
   city?: string; state?: string; rating: number; totalFavors: number;
   yearsActive: number; reliability: number; positiveReviews: number;
+  instagram?: string; tiktok?: string; twitter?: string; socialLink?: string;
 };
 const asDirPal = (p: any): DirPal => ({
   id: p.id ?? '',
@@ -92,6 +94,10 @@ const asDirPal = (p: any): DirPal => ({
   yearsActive: p.yearsActive ?? 0,
   reliability: p.reliability ?? 0,
   positiveReviews: p.positiveReviews ?? 0,
+  instagram: p.instagram,
+  tiktok: p.tiktok,
+  twitter: p.twitter,
+  socialLink: p.socialLink,
 });
 
 // Floating back control over the map — both discovery screens hide the stack
@@ -600,6 +606,9 @@ export const ProviderDetail = ({ navigation, route }: any) => {
           {/* Bio */}
           <Txt style={styles.helpHeading}>How I can help?</Txt>
           <Txt style={styles.helpBody}>{pal.bio || 'This pal hasn’t written a bio yet.'}</Txt>
+
+          {/* Opt-in social links */}
+          <SocialLinks instagram={pal.instagram} tiktok={pal.tiktok} twitter={pal.twitter} socialLink={pal.socialLink} />
 
           {/* Latest review quote */}
           {quote && (

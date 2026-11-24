@@ -16,6 +16,11 @@ export interface User {
   state?: string;
   zip?: string;
   homeAddress?: string;
+  // Optional social links (handle or URL) — opt-in, shown on public profiles.
+  instagram?: string;
+  tiktok?: string;
+  twitter?: string; // X
+  socialLink?: string; // any other link
   role: Role; // currently active role
   status: UserStatus;
   palVerified?: boolean; // passed pal identity/background vetting (gates favor acceptance)

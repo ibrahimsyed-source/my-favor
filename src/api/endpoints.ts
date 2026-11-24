@@ -81,6 +81,7 @@ export const getPalReviewsApi = (id: string) => apiRequest<{ reviews: Review[] }
 export type MemberProfile = {
   id: string; firstName: string; lastName: string; avatar?: string; bio?: string;
   city?: string; state?: string; memberRating: number; completedFavors: number; memberSince: number;
+  instagram?: string; tiktok?: string; twitter?: string; socialLink?: string;
 };
 export const getMemberApi = (id: string) =>
   apiRequest<{ member: MemberProfile }>(`/api/profile/members/${id}`, { auth: true });
