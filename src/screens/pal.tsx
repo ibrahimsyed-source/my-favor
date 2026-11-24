@@ -800,15 +800,25 @@ export const PalFavorDetail = ({ navigation, route }: any) => {
   const [offerText, setOfferText] = useState('');
   const [offerBusy, setOfferBusy] = useState(false);
   const [offerError, setOfferError] = useState('');
+  // Until we've actually CHECKED, we must never declare a favor "taken" — a
+  // deep-link tap mounts this sheet before the open feed / our offer / our
+  // active-favor slot have loaded, and declaring gone on that first frame is the
+  // "This favor was just taken" flash. Flips true once the mount checks resolve.
+  const [resolved, setResolved] = useState(false);
 
-  // Restore a previously-sent offer when this favor is reopened (404 = none yet).
+  // On mount (per favor), load BOTH our (possibly accepted) offer AND our active
+  // pal slot before deciding anything, then mark resolved. 404 on the offer = we
+  // simply have none yet. Only after this can `gone` ever be true.
   useEffect(() => {
-    if (!favorId) return;
+    if (!favorId) { setResolved(true); return; }
     let cancelled = false;
-    void getFavorOffersApi(favorId)
-      .then(({ offers }) => { if (!cancelled && offers[0]) setOffer(offers[0]); })
-      .catch(() => undefined);
+    setResolved(false);
+    Promise.allSettled([
+      getFavorOffersApi(favorId).then(({ offers }) => { if (!cancelled && offers[0]) setOffer(offers[0]); }),
+      s.refreshActive(),
+    ]).finally(() => { if (!cancelled) setResolved(true); });
     return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [favorId]);
 
   // One-shot latch across accept paths (list-price accept, counter accept, or
@@ -955,9 +965,9 @@ export const PalFavorDetail = ({ navigation, route }: any) => {
 
   // Gone = taken by someone else (polled), or vanished from the feed with no
   // live negotiation of ours still deciding its fate — but NEVER when we're the
-  // booked pal (a matched favor leaves the open feed, which previously flashed
-  // "taken" on the first frame of any re-entry by the pal who was approved).
-  const gone = !booked && (taken || (!!route?.params?.favorId && !favor && !offerPending));
+  // booked pal, and NEVER before the mount checks resolve (that first-frame
+  // window was the "This favor was just taken" flash on a notification tap).
+  const gone = resolved && !booked && (taken || (!!route?.params?.favorId && !favor && !offerPending));
   // Display source: acceptFavor()/acceptOffer() move the favor out of
   // incomingFavors into the pal slot — fall back to it so the sheet keeps the
   // REAL title/name/fees during the transition instead of placeholders.
@@ -975,6 +985,24 @@ export const PalFavorDetail = ({ navigation, route }: any) => {
       ? `Requested ${relTime(shownFavor.createdAt)}`
       : 'As soon as possible';
   if (!fontsLoaded) return <View style={{ flex: 1, backgroundColor: PAGE_BG }} />;
+
+  // Deep-link mount before the checks resolve, with nothing real to show yet:
+  // a neutral loading sheet — NEVER placeholder data or a premature "taken".
+  if (!resolved && !shownFavor) {
+    return (
+      <View style={{ flex: 1, backgroundColor: PAGE_BG }}>
+        <MapBackdrop />
+        <MapTopBar navigation={navigation} onBack={() => navigation.goBack()} />
+        <View style={st.sheet}>
+          <Handle />
+          <View style={{ alignItems: 'center', paddingVertical: 32 }}>
+            <ActivityIndicator color={TEXT} />
+            <Text style={{ color: SUBTLE, fontSize: 14, fontFamily: P400, marginTop: 14 }}>Loading favor…</Text>
+          </View>
+        </View>
+      </View>
+    );
+  }
 
   if (gone) {
     return (
