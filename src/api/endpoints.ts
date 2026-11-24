@@ -187,6 +187,15 @@ export const addCardApi = (card: { brand: string; last4: string; expMonth: numbe
 export const removeCardApi = (id: string) => apiRequest<{ ok: boolean }>(`/api/payments/cards/${id}`, { method: 'DELETE', auth: true });
 export const getTransactionsApi = () => apiRequest<{ transactions: Transaction[] }>('/api/payments/transactions', { auth: true });
 export const getEarningsApi = () => apiRequest<{ earnings: Transaction[] }>('/api/payments/earnings', { auth: true });
+
+// Aggregate analytics for the Favor Pal Insights screen.
+export type PalInsights = {
+  earnings: { total: number; thisWeek: number; thisMonth: number; trend: { label: string; amount: number }[] };
+  favors: { completed: number; thisMonth: number; cancelled: number; avgRating: number; reviews: number };
+  byTier: { tier: string; amount: number; count: number }[];
+  byWeekday: number[]; // index 0=Sun … 6=Sat, completed-favor counts
+};
+export const getInsightsApi = () => apiRequest<PalInsights>('/api/payments/insights', { auth: true });
 export const cashoutApi = () => apiRequest<{ ok: boolean; amount: number; count: number }>('/api/payments/cashout', { method: 'POST', auth: true });
 
 // Stripe (hosted-page flow — no native SDK)

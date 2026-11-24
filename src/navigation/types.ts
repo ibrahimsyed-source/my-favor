@@ -61,6 +61,7 @@ export type RootStackParamList = {
   PalFavorSuccess: { payout?: number; favorId?: string; ledgerStatus?: 'completed' | 'incomplete' } | undefined;
   Earnings: undefined;
   EarningDetail: { txId: string };
+  Insights: undefined; // pal analytics (earnings/favors/ratings trends)
   StripeOnboarding: undefined;
   BankInfo: undefined;
   Vetting: undefined; // pal identity/background verification

@@ -29,6 +29,7 @@ import * as Pay from '../screens/payment';
 import * as Hist from '../screens/history';
 import * as Notif from '../screens/notifications';
 import { MyReviews as MyReviewsScreen } from '../screens/myreviews';
+import { Insights as InsightsScreen } from '../screens/insights';
 import * as LegalScr from '../screens/legal';
 import * as Sys from '../screens/system';
 import * as Scenario from '../screens/scenarios';
@@ -311,6 +312,7 @@ export default function RootNavigator() {
           <Stack.Screen name="PalFavorSuccess" component={Pal.PalFavorSuccess} />
           <Stack.Screen name="Earnings" component={Payouts.Earnings} />
           <Stack.Screen name="EarningDetail" component={Payouts.EarningDetail} />
+          <Stack.Screen name="Insights" component={InsightsScreen} />
           <Stack.Screen name="StripeOnboarding" component={Payouts.StripeOnboarding} />
           <Stack.Screen name="BankInfo" component={Payouts.BankInfo} />
           {/* Shared */}

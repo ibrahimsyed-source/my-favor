@@ -6,6 +6,7 @@ import { validate } from '../lib/validate';
 import { asyncHandler, notFound, badRequest } from '../lib/errors';
 import { authenticate, requireRole } from '../middleware/authenticate';
 import { publicCard, publicTransaction } from '../lib/serialize';
+import { computePayout } from '../lib/money';
 import { stripeEnabled, createSetupIntent, createSetupCheckout, syncCustomerCards, createConnectOnboardingLink, getConnectStatus, payoutToPal } from '../lib/stripe';
 
 export const paymentRouter = Router();
@@ -97,6 +98,91 @@ paymentRouter.get(
       take: 100,
     });
     res.json({ earnings: txns.map(publicTransaction) });
+  }),
+);
+
+// GET /api/payments/insights — aggregate stats for the Favor Pal Insights screen.
+// Computed in app code from the pal's earning ledger + completed favors (one
+// user's history is small, so JS aggregation is simpler and correct here).
+paymentRouter.get(
+  '/insights',
+  asyncHandler(async (req, res) => {
+    const me = req.user!.id;
+    const now = new Date();
+    const round2 = (n: number) => Math.round(n * 100) / 100;
+    const startOfDay = (d: Date) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
+    // Week starts Sunday; offset weeks back from the current week start.
+    const weekStart = (weeksBack: number) => {
+      const x = startOfDay(now);
+      x.setDate(x.getDate() - x.getDay() - weeksBack * 7);
+      return x;
+    };
+    const sow = weekStart(0);
+    const som = new Date(now.getFullYear(), now.getMonth(), 1);
+
+    // Only collectible earnings count toward totals (an 'incomplete' row is
+    // recorded but not real money; 'cancelled' is reversed).
+    const COLLECTIBLE = ['completed', 'paid_out', 'processing'];
+    const [earnTxns, completedFavors, reviews, cancelled, user] = await Promise.all([
+      prisma.transaction.findMany({
+        where: { userId: me, kind: 'earning', status: { in: COLLECTIBLE } },
+        select: { amount: true, date: true },
+      }),
+      prisma.favor.findMany({
+        where: { palId: me, status: 'completed' },
+        select: { tier: true, price: true, createdAt: true },
+      }),
+      prisma.favor.count({ where: { palId: me, rating: { not: null } } }),
+      prisma.favor.count({ where: { palId: me, status: 'cancelled' } }),
+      prisma.user.findUnique({ where: { id: me }, select: { rating: true } }),
+    ]);
+
+    let total = 0, thisWeek = 0, thisMonth = 0;
+    for (const t of earnTxns) {
+      total += t.amount;
+      if (t.date >= sow) thisWeek += t.amount;
+      if (t.date >= som) thisMonth += t.amount;
+    }
+
+    // Earnings trend — the last 8 weeks (oldest → newest) for a bar chart.
+    const WEEKS = 8;
+    const trend: { label: string; amount: number }[] = [];
+    for (let i = WEEKS - 1; i >= 0; i--) {
+      const s = weekStart(i);
+      const e = weekStart(i - 1); // next week's start
+      const amount = earnTxns.filter((t) => t.date >= s && t.date < e).reduce((a, t) => a + t.amount, 0);
+      trend.push({ label: `${s.getMonth() + 1}/${s.getDate()}`, amount: round2(amount) });
+    }
+
+    // Earnings by favor size (payout-based, from completed favors).
+    const tierMap = new Map<string, { tier: string; amount: number; count: number }>();
+    for (const f of completedFavors) {
+      const { payout } = computePayout(f.price);
+      const cur = tierMap.get(f.tier) ?? { tier: f.tier, amount: 0, count: 0 };
+      cur.amount += payout;
+      cur.count += 1;
+      tierMap.set(f.tier, cur);
+    }
+    const byTier = [...tierMap.values()]
+      .map((t) => ({ ...t, amount: round2(t.amount) }))
+      .sort((a, b) => b.amount - a.amount);
+
+    // Completed favors per weekday (0=Sun … 6=Sat) — the "busiest days" chart.
+    const byWeekday = [0, 0, 0, 0, 0, 0, 0];
+    for (const f of completedFavors) byWeekday[new Date(f.createdAt).getDay()] += 1;
+
+    res.json({
+      earnings: { total: round2(total), thisWeek: round2(thisWeek), thisMonth: round2(thisMonth), trend },
+      favors: {
+        completed: completedFavors.length,
+        thisMonth: completedFavors.filter((f) => f.createdAt >= som).length,
+        cancelled,
+        avgRating: user?.rating ?? 0,
+        reviews,
+      },
+      byTier,
+      byWeekday,
+    });
   }),
 );
 

@@ -1199,9 +1199,14 @@ export const SideDrawer = ({ navigation }: any) => {
             <Ionicons name="settings-sharp" size={19} color={ink} />
           </DrawerRow>
           {isPal ? (
-            <DrawerRow label="Account" color={ink} onPress={() => go('StripeOnboarding')}>
-              <Ionicons name="wallet-outline" size={21} color={ink} />
-            </DrawerRow>
+            <>
+              <DrawerRow label="Insights" color={ink} onPress={() => go('Insights')}>
+                <Ionicons name="bar-chart-outline" size={21} color={ink} />
+              </DrawerRow>
+              <DrawerRow label="Account" color={ink} onPress={() => go('StripeOnboarding')}>
+                <Ionicons name="wallet-outline" size={21} color={ink} />
+              </DrawerRow>
+            </>
           ) : (
             <DrawerRow label="Payment" color={ink} onPress={() => go('Payment')}>
               <Ionicons name="card" size={20} color={ink} />
