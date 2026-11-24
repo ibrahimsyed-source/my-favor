@@ -55,20 +55,38 @@ export const ActiveFavorPill: React.FC = () => {
   }, [nav]);
 
   const user = s.user;
-  // Two independent slots can be live at once (own request + a job being
-  // fulfilled). Prefer the pal-side job — it's the physical trip in flight —
-  // EXCEPT when that job is parked in pending_release: a passive wait (which
-  // can last indefinitely, no auto-release) must not mask actionable member
-  // states like pending offers, the member's own release duty, or the rating
-  // prompt. The member slot takes the pill then; the waiting state stays
-  // reachable from Earning History / notifications.
+  // A member can have SEVERAL favors in flight — the pill shows the most
+  // actionable one (pending offers to review, then the member's own duties,
+  // then trips in motion, then passive waiting) and wears a "+N" badge for the
+  // rest, which stay reachable from the Home active-favors strip.
+  const rank = (f: NonNullable<typeof s.activeMemberFavor>): number => {
+    if (f.status === 'requested') {
+      return (f.offers ?? []).some((o) => o.status === 'pending') ? 0 : 5;
+    }
+    if (f.status === 'pending_release') return 1; // member must release the money
+    if (f.status === 'completed') return 2; // rating owed
+    if (f.status === 'arrived') return 3;
+    return 4; // matched / enroute / in_progress
+  };
+  const memberFavs = s.activeMemberFavors.filter(
+    (f) => LIVE.includes(f.status) || f.status === 'completed',
+  );
+  const primaryMember =
+    [...memberFavs].sort((a, b) => rank(a) - rank(b))[0] ?? null;
+  // Prefer the pal-side job — it's the physical trip in flight — EXCEPT when
+  // that job is parked in pending_release: a passive wait (which can last
+  // indefinitely, no auto-release) must not mask actionable member states.
   const palPassive = s.activePalFavor?.status === 'pending_release';
   const fav =
-    palPassive && s.activeMemberFavor ? s.activeMemberFavor : s.activePalFavor ?? s.activeMemberFavor;
+    palPassive && primaryMember ? primaryMember : s.activePalFavor ?? primaryMember;
   const status = fav?.status;
   const iAmPal = !!fav && fav === s.activePalFavor;
-  const pal = s.activePal;
+  // THIS favor's pal (the store's activePal is derived from the primary slot,
+  // which may be a different favor when several are live).
+  const pal = s.palById(fav?.palId) ?? null;
   const palFirst = pal?.firstName ?? 'Your Favor Pal';
+  // Member favors the pill is NOT showing right now.
+  const moreCount = iAmPal ? memberFavs.length : Math.max(0, memberFavs.length - 1);
 
   // Live distance pal → favor location, from the streamed GPS.
   const palLoc = fav?.palLocation;
@@ -162,14 +180,19 @@ export const ActiveFavorPill: React.FC = () => {
         : status === 'arrived' || status === 'in_progress'
           ? 'PalFavorInProgress'
           : 'Navigation';
-    } else if (status === 'requested') {
+      (nav as any).navigate(dest);
+      return;
+    }
+    if (status === 'requested') {
       // No pal yet — the Searching screen owns the waiting (and scheduled)
       // states; FavorTracking would render a placeholder pal.
       dest = 'Searching';
     } else {
       dest = 'FavorTracking';
     }
-    (nav as any).navigate(dest);
+    // favorId pins the live screen to THE favor the pill is showing — with
+    // several in flight the param-less fallback could land on a different one.
+    (nav as any).navigate(dest, fav ? { favorId: fav.id } : undefined);
   };
 
   const bottom = TAB_BAR_H + Math.max(insets.bottom, 8) + 10;
@@ -190,7 +213,11 @@ export const ActiveFavorPill: React.FC = () => {
         activeOpacity={0.9}
         onPress={openLive}
         accessibilityRole="button"
-        accessibilityLabel={`${title}. ${sub}. Open live favor`}
+        accessibilityLabel={
+          `${title}. ${sub}.` +
+          (moreCount > 0 ? ` Plus ${moreCount} more active favor${moreCount === 1 ? '' : 's'} on Home.` : '') +
+          ' Open live favor'
+        }
         style={st.pill}
       >
         <PalMarkerBadge size={34} />
@@ -205,6 +232,12 @@ export const ActiveFavorPill: React.FC = () => {
           </View>
           <Text style={st.sub} numberOfLines={1}>{sub}</Text>
         </View>
+        {moreCount > 0 ? (
+          // Other member favors are live too — they're listed on Home.
+          <View style={st.moreBadge}>
+            <Text style={st.moreBadgeText}>+{moreCount}</Text>
+          </View>
+        ) : null}
         <Ionicons name="chevron-forward" size={18} color="rgba(255,255,255,0.6)" />
       </TouchableOpacity>
     </Animated.View>
@@ -237,6 +270,14 @@ const st = StyleSheet.create({
     backgroundColor: GREEN,
     marginLeft: 8,
   },
+  moreBadge: {
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    borderRadius: 10,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    marginRight: 6,
+  },
+  moreBadgeText: { fontFamily: P500, fontSize: 11, color: WHITE },
 });
 
 export default ActiveFavorPill;

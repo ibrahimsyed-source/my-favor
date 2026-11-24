@@ -68,7 +68,7 @@ const PERM_PROMPT_KEY = 'myfavor.pushPermPromptShown';
 // card; the newest unread one also pops as the full-screen alert over the
 // dimmed list, exactly like the Match/Cancellation Alert Notification frames.
 export function Notifications({ navigation }: any) {
-  const { notifications, markNotificationRead, clearAllNotifications, refreshNotifications, activeMemberFavor, activePalFavor, user, refreshActive } = useStore();
+  const { notifications, markNotificationRead, clearAllNotifications, refreshNotifications, activeMemberFavors, activePalFavor, user, refreshActive } = useStore();
   // Anchor relative timestamps to the real clock so a day-old item reads "1d",
   // not "5m" relative to the newest notification.
   const now = Date.now();
@@ -138,14 +138,14 @@ export function Notifications({ navigation }: any) {
     const data: Record<string, unknown> = { type: item.type };
     if (item.favorId) data.favorId = item.favorId;
     if (item.threadId) data.threadId = item.threadId;
-    let slots = { activeMemberFavor, activePalFavor, user };
-    // If the row names a favor that isn't in a current slot (an older
+    let slots = { activeMemberFavors, activePalFavor, user };
+    // If the row names a favor that isn't currently loaded (an older
     // notification), pull fresh active favors so the router can still place it.
-    const have = !!item.favorId && (activePalFavor?.id === item.favorId || activeMemberFavor?.id === item.favorId);
+    const have = !!item.favorId && (activePalFavor?.id === item.favorId || activeMemberFavors.some((f) => f.id === item.favorId));
     if (item.favorId && !have) {
       try {
-        const { member, pal } = await refreshActive();
-        slots = { activeMemberFavor: member, activePalFavor: pal, user };
+        const { members, pal } = await refreshActive();
+        slots = { activeMemberFavors: members, activePalFavor: pal, user };
       } catch { /* keep whatever slots we have */ }
     }
     const dest = routeForNotificationTap(data, slots);

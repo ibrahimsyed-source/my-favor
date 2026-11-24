@@ -76,12 +76,17 @@ const asUser = (p: Partial<User>): User => ({
 // to deriving them from the legacy single `favor` field if the server predates
 // the split (defensive — server and client ship together).
 const splitActive = (
-  res: { favor: Favor | null; memberFavor?: Favor | null; palFavor?: Favor | null },
+  res: { favor: Favor | null; memberFavor?: Favor | null; memberFavors?: Favor[]; palFavor?: Favor | null },
   uid: string,
 ) => ({
-  member: res.memberFavor !== undefined
-    ? res.memberFavor
-    : res.favor && res.favor.memberId === uid ? res.favor : null,
+  // A member can now have SEVERAL active favors — the server returns the full
+  // live-first list in `memberFavors`. Fall back to the single `memberFavor` /
+  // legacy `favor` as a 0/1-length list for an older server.
+  members: res.memberFavors !== undefined
+    ? res.memberFavors
+    : res.memberFavor
+      ? [res.memberFavor]
+      : res.favor && res.favor.memberId === uid ? [res.favor] : [],
   pal: res.palFavor !== undefined
     ? res.palFavor
     : res.favor && res.favor.palId === uid ? res.favor : null,
@@ -136,7 +141,8 @@ interface StoreValue {
   // Active favors are split by role: one account can have an open request (as
   // member) AND be fulfilling someone else's favor (as pal) at the same time —
   // the two slots are independent and never block each other.
-  activeMemberFavor: Favor | null; // the caller's own open/in-flight request
+  activeMemberFavor: Favor | null; // the caller's own primary (live-first) request
+  activeMemberFavors: Favor[]; // ALL of the caller's active/finishing requests (member can have several)
   activePalFavor: Favor | null; // the favor the caller is fulfilling as a pal
   activePal: User | null; // the pal assigned to activeMemberFavor
   // Cross-user cancellation signals, raised by the poll when the OTHER side
@@ -161,9 +167,9 @@ interface StoreValue {
   advanceFavor: (status: FavorStatus) => Promise<boolean>;
   // Awaits the server BEFORE mutating state; success returns the server's
   // authoritative cancellation fee/refund. Failure leaves state untouched.
-  cancelFavor: () => Promise<{ ok: boolean; fee?: number; refund?: number; reason?: string }>;
+  cancelFavor: (favorId?: string) => Promise<{ ok: boolean; fee?: number; refund?: number; reason?: string }>;
   // Awaits; success clears the slot + refreshes history; failure leaves state.
-  rateFavor: (rating: number, feedback: string, tip?: number) => Promise<boolean>;
+  rateFavor: (rating: number, feedback: string, tip?: number, favorId?: string) => Promise<boolean>;
   // Member releases the payment on a finished (pending_release) favor — THIS is
   // when money moves, not at finish. Success returns the server's payout +
   // ledgerStatus and, when the member slot still holds that favor, swaps in the
@@ -184,11 +190,11 @@ interface StoreValue {
   acceptOffer: (favorId: string, offerId: string, price: number) => Promise<{ ok: boolean; reason?: string }>;
   // Re-pull the active favor from the server (e.g. a pal learning their offer
   // was accepted while they had nothing active to poll on).
-  refreshActive: () => Promise<{ member: Favor | null; pal: Favor | null }>;
+  refreshActive: () => Promise<{ members: Favor[]; pal: Favor | null }>;
   // On API failure the favor is restored into incomingFavors and false returned.
   declineFavor: (favorId: string) => Promise<boolean>;
   abandonFavor: () => Promise<boolean>;
-  assignPal: (palId: string) => Promise<boolean>;
+  assignPal: (palId: string, favorId?: string) => Promise<boolean>;
   // Awaits POST /finish. Finishing only marks the work done: success parks the
   // returned pending_release favor in the pal slot (nothing settles until the
   // member releases the payment) and returns a display-only payout computed
@@ -272,7 +278,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [suspended, setSuspended] = useState(false);
   const [pendingDest, setPendingDest] = useState<string | null>(null);
   const [draftFavor, setDraftFavor] = useState<Partial<Favor> | null>(null);
-  const [memberFavor, setMemberFavor] = useState<Favor | null>(null);
+  // A member can have SEVERAL active favors at once. The list is the source of
+  // truth (live-first ordered); `memberFavor` is the primary (newest live) one,
+  // kept as a back-compat single slot for screens that show just one.
+  const [memberFavors, setMemberFavors] = useState<Favor[]>([]);
+  const memberFavor = memberFavors[0] ?? null;
   const [palFavor, setPalFavor] = useState<Favor | null>(null);
   const [palCanceled, setPalCanceled] = useState(false);
   const [memberCanceled, setMemberCanceled] = useState(false);
@@ -293,8 +303,20 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const palsRef = useRef<User[]>([]);
   palsRef.current = pals;
   // Slot refs so async poll callbacks read fresh values without re-subscribing.
+  const memberFavorsRef = useRef<Favor[]>([]);
+  memberFavorsRef.current = memberFavors;
   const memberFavorRef = useRef<Favor | null>(null);
   memberFavorRef.current = memberFavor;
+  // Keep the member list live-first (in-flight before awaiting-release before
+  // completed-unrated), newest first within each group, so memberFavors[0] is
+  // always the primary favor.
+  const sortMemberFavors = (list: Favor[]) => {
+    const rank = (f: Favor) => (LIVE.includes(f.status) ? 0 : f.status === 'pending_release' ? 1 : 2);
+    return [...list].sort((a, b) => rank(a) - rank(b) || (b.createdAt ?? 0) - (a.createdAt ?? 0));
+  };
+  const upsertMemberFavor = (f: Favor) =>
+    setMemberFavors((l) => sortMemberFavors([f, ...l.filter((x) => x.id !== f.id)]));
+  const removeMemberFavor = (id: string) => setMemberFavors((l) => l.filter((x) => x.id !== id));
   const palFavorRef = useRef<Favor | null>(null);
   palFavorRef.current = palFavor;
   // Timestamp of the last server-CONFIRMED local favor write. A poll response
@@ -335,8 +357,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     if (favors.status === 'fulfilled') setHistory(favors.value.favors);
     if (active.status === 'fulfilled') {
-      const { member, pal } = splitActive(active.value, u.id);
-      setMemberFavor(member);
+      const { members, pal } = splitActive(active.value, u.id);
+      setMemberFavors(sortMemberFavors(members));
       setPalFavor(pal);
     }
     if (cardList.status === 'fulfilled') setCards(cardList.value.cards);
@@ -360,7 +382,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     lastFavorWriteRef.current = 0;
     lastFinishedRef.current = null;
     setUser(null); setPendingDest(null); setDraftFavor(null);
-    setMemberFavor(null); setPalFavor(null); setPalCanceled(false); setMemberCanceled(false);
+    setMemberFavors([]); setPalFavor(null); setPalCanceled(false); setMemberCanceled(false);
     setHistory([]); setIncomingFavors([]); setCards([]); setTransactions([]); setEarnings([]);
     setThreads([]); setMessages([]); setNotifications([]); setBlockedUsers([]); setPals([]);
     setSuspended(false); // clear the gate so another account can sign in
@@ -428,8 +450,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // ---- live updates: poll the active favors (both role slots in one GET) so
   // each side sees the other's progress — and the other's CANCELLATION — without
   // a manual refresh. ----
+  // Signature of the member list so the poll re-subscribes only when the set of
+  // active favors actually changes (not on every array-identity change).
+  const memberSig = memberFavors.map((f) => `${f.id}:${f.status}:${f.palId ?? ''}`).join('|');
   useEffect(() => {
-    const memberActive = !!memberFavor && ACTIVE.includes(memberFavor.status);
+    const memberActive = memberFavorsRef.current.some((f) => ACTIVE.includes(f.status));
     const palActive = !!palFavor && ACTIVE.includes(palFavor.status);
     if (!user || (!memberActive && !palActive)) return;
     const uid = user.id;
@@ -442,55 +467,27 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         // is a stale snapshot of the world — skip it; the next tick is fresh.
         // Likewise discard a tick that outlived its session (logout mid-flight).
         if (startedAt <= lastFavorWriteRef.current || epoch !== sessionEpochRef.current) return;
-        const { member: mf, pal: pf } = splitActive(res, uid);
+        const { members: serverMembers, pal: pf } = splitActive(res, uid);
 
-        // -- member slot (my own request) --
-        const curM = memberFavorRef.current;
-        if (!mf) {
-          // A completed-but-unrated favor is parked locally until rated — the
-          // server's active set never includes it, so an empty slot must not
-          // clobber it (the rating prompt would vanish).
-          if (curM && curM.status !== 'completed') {
-            // Left the active set: the pal completed it (surface the final record
-            // so tracking can prompt a rating) or it ended some other way.
-            try {
-              const { favor: final } = await getFavorApi(curM.id);
-              if (epoch !== sessionEpochRef.current) return;
-              setMemberFavor(final && final.status === 'completed' ? final : null);
-            } catch { setMemberFavor(null); }
-          }
-        } else if (
-          curM && curM.id === mf.id &&
-          !['completed', 'cancelled', 'no_pal'].includes(mf.status) &&
-          STATUS_RANK[mf.status] < STATUS_RANK[curM.status]
-        ) {
-          // A status DOWNGRADE. Exactly one downgrade is real: the assigned pal
-          // stepped back and the favor reopened (matched -> requested with palId
-          // cleared). Apply it and raise the "your pal canceled" notice so the
-          // member returns to searching. Any other downgrade is a stale echo of
-          // an optimistic local update — keep the local favor.
-          if (mf.status === 'requested' && !mf.palId && curM.palId) {
-            setMemberFavor(mf);
-            setPalCanceled(true);
-          }
-        } else if (
-          curM && curM.id !== mf.id &&
-          curM.status === 'completed' && mf.status === 'pending_release'
-        ) {
-          // The server's pending_release FALLBACK must not clobber a locally
-          // parked completed-unrated favor (the rating prompt). The parked one
-          // wins until rated; the pending_release favor returns on the tick
-          // after rateFavor clears the slot.
-        } else {
-          setMemberFavor(mf);
-          if (mf.status !== 'requested') setPalCanceled(false); // matched again — notice is moot
-          if (mf.palId && !palsRef.current.find((p) => p.id === mf.palId)) {
-            try {
-              const { pal } = await getPalApi(mf.palId);
-              mergePal(asUser(pal));
-            } catch { /* ignore */ }
+        // -- member favors (a LIST now) -- reconcile against the local list:
+        // trust the server list (the lastFavorWriteRef guard above already drops
+        // stale snapshots), but (a) detect a pal stepping back (a favor we had
+        // matched comes back 'requested' with no pal), (b) KEEP locally-parked
+        // completed-unrated favors the server's active set never returns, and
+        // (c) fetch any newly-matched pal for the directory.
+        const curList = memberFavorsRef.current;
+        const serverIds = new Set(serverMembers.map((f) => f.id));
+        let anyPalCanceled = false;
+        for (const sf of serverMembers) {
+          const local = curList.find((x) => x.id === sf.id);
+          if (local && local.palId && sf.status === 'requested' && !sf.palId) anyPalCanceled = true;
+          if (sf.palId && !palsRef.current.find((p) => p.id === sf.palId)) {
+            getPalApi(sf.palId).then(({ pal }) => mergePal(asUser(pal))).catch(() => undefined);
           }
         }
+        const parked = curList.filter((lf) => !serverIds.has(lf.id) && lf.status === 'completed');
+        setMemberFavors(sortMemberFavors([...serverMembers, ...parked]));
+        if (anyPalCanceled) setPalCanceled(true);
 
         // -- pal slot (the favor I'm fulfilling) --
         const curP = palFavorRef.current;
@@ -525,7 +522,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       } catch { /* ignore transient errors */ }
     }, 4000);
     return () => clearInterval(id);
-  }, [user, memberFavor, palFavor, mergePal]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, memberSig, palFavor, mergePal]);
 
   // ---- live updates: when THIS user is the assigned pal of an in-flight favor,
   // stream their device GPS to the server so the member can watch them approach —
@@ -806,19 +804,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const requestFavor = useCallback(async (): Promise<
     { ok: true; favor: Favor } | { ok: false; reason: string; code?: 'active_exists' }
   > => {
-    // One LIVE request per member (the UI has exactly one member slot): a
-    // still-live favor must be finished or cancelled first. A parked
-    // completed-unrated favor doesn't count — it's just awaiting a rating —
-    // and neither does a pending_release one: the work is done, and releasing
-    // the payment needn't block the next favor.
-    const cur = memberFavorRef.current;
-    if (cur && LIVE.includes(cur.status)) {
-      return {
-        ok: false,
-        reason: 'Finish or cancel your current favor before requesting another.',
-        code: 'active_exists',
-      };
-    }
+    // Members can have several active favors at once (the server caps the total).
+    // No client-side single-favor gate anymore — just post; a cap breach returns
+    // a 409 handled below.
     const d = draftFavor ?? {};
     const tier = (d.tier as FavorTier) ?? 'tiny';
     // A real confirmed location is REQUIRED — a favor silently pinned to a demo
@@ -838,15 +826,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         ...(d.scheduledFor != null ? { scheduledFor: d.scheduledFor } : {}),
         ...(d.hours != null ? { hours: d.hours } : {}),
       });
-      setMemberFavor(favor);
+      upsertMemberFavor(favor);
       setPalCanceled(false); // a stale "your pal canceled" notice never applies to a new favor
       lastFavorWriteRef.current = Date.now();
       setDraftFavor(null); // clear the draft so the next favor starts fresh
       void getFavorsApi().then(({ favors }) => setHistory(favors)).catch(() => undefined);
       return { ok: true, favor };
     } catch (e: any) {
-      // The server enforces the same one-active-favor rule with a 409.
-      if (e?.status === 409) return { ok: false, reason: e?.message || 'Finish or cancel your current favor before requesting another.', code: 'active_exists' };
+      // The server caps the number of concurrent active favors (409 at the cap).
+      if (e?.status === 409) return { ok: false, reason: e?.message || 'You have too many active favors — finish or cancel one first.', code: 'active_exists' };
       return { ok: false, reason: e?.message || 'Could not request this favor. Please try again.' };
     }
   }, [draftFavor]);
@@ -870,8 +858,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [palFavor]);
 
-  const cancelFavor = useCallback(async (): Promise<{ ok: boolean; fee?: number; refund?: number; reason?: string }> => {
-    const id = memberFavor?.id;
+  const cancelFavor = useCallback(async (favorId?: string): Promise<{ ok: boolean; fee?: number; refund?: number; reason?: string }> => {
+    const id = favorId ?? memberFavorsRef.current[0]?.id;
     if (!id) return { ok: false, reason: 'No active favor to cancel.' };
     // Server-confirmed BEFORE any state change: the quoted fee can be stale (the
     // pal may have advanced in the poll gap), so the modal must confirm the
@@ -880,8 +868,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       const { favor, cancellation } = await cancelFavorApi(id);
       lastFavorWriteRef.current = Date.now();
-      setMemberFavor(null);
-      setPalCanceled(false);
+      removeMemberFavor(id);
       setHistory((h) => [favor, ...h.filter((x) => x.id !== favor.id)]);
       void Promise.all([getFavorsApi(), getTransactionsApi()])
         .then(([f, t]) => { setHistory(f.favors); setTransactions(t.transactions); })
@@ -890,24 +877,25 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     } catch (e: any) {
       return { ok: false, reason: e?.message || 'Could not cancel this favor. Please try again.' };
     }
-  }, [memberFavor]);
+  }, []);
 
-  const rateFavor = useCallback(async (rating: number, feedback: string, tip?: number): Promise<boolean> => {
-    const f = memberFavor;
-    if (!f) return false;
+  const rateFavor = useCallback(async (rating: number, feedback: string, tip?: number, favorId?: string): Promise<boolean> => {
+    // Rate a SPECIFIC completed favor (defaults to the primary for back-compat).
+    const id = favorId ?? memberFavorsRef.current.find((f) => f.status === 'completed')?.id ?? memberFavorsRef.current[0]?.id;
+    if (!id) return false;
     // Server-confirmed: a failed rating/tip must leave the favor parked so the
     // user can retry, not silently strand it as "rated" with an uncharged tip.
     try {
-      const { favor } = await rateFavorApi(f.id, { rating, feedback: feedback ?? '', ...(tip ? { tip } : {}) });
+      const { favor } = await rateFavorApi(id, { rating, feedback: feedback ?? '', ...(tip ? { tip } : {}) });
       lastFavorWriteRef.current = Date.now();
-      setMemberFavor(null);
+      removeMemberFavor(id);
       setHistory((h) => [favor, ...h.filter((x) => x.id !== favor.id)]);
       void getFavorsApi().then(({ favors }) => setHistory(favors)).catch(() => undefined);
       return true;
     } catch {
       return false;
     }
-  }, [memberFavor]);
+  }, []);
 
   // Re-fetch the open-favors feed (pull-to-refresh / focus on the browse list).
   const refreshIncoming = useCallback(async () => {
@@ -968,7 +956,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     // A member accepting an offer ON their own favor is always allowed; a pal
     // accepting the member's counter needs a pal slot with no LIVE job (one job
     // at a time — a pending_release favor doesn't block; the new job replaces it).
-    const memberSide = memberFavor?.id === favorId;
+    const memberSide = memberFavorsRef.current.some((f) => f.id === favorId);
     if (!memberSide && palFavor && LIVE.includes(palFavor.status)) {
       return { ok: false, reason: 'You already have an active favor. Finish it before accepting another.' };
     }
@@ -976,7 +964,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const { favor } = await acceptOfferApi(favorId, offerId, price);
       setIncomingFavors((list) => list.filter((x) => x.id !== favorId));
       if (favor.memberId === user?.id) {
-        setMemberFavor(favor);
+        upsertMemberFavor(favor);
         setPalCanceled(false);
       } else {
         setPalFavor(favor);
@@ -989,7 +977,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [memberFavor, palFavor, user]);
 
-  const refreshActive = useCallback(async (): Promise<{ member: Favor | null; pal: Favor | null }> => {
+  const refreshActive = useCallback(async (): Promise<{ members: Favor[]; pal: Favor | null }> => {
     try {
       const startedAt = Date.now();
       const epoch = sessionEpochRef.current;
@@ -999,21 +987,21 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       // session) must not clobber fresh state — e.g. a favor confirmed while
       // this GET was in flight.
       if (startedAt <= lastFavorWriteRef.current || epoch !== sessionEpochRef.current) {
-        return { member: memberFavorRef.current, pal: palFavorRef.current };
+        return { members: memberFavorsRef.current, pal: palFavorRef.current };
       }
-      const { member, pal } = splitActive(res, user?.id ?? '');
-      // Preserve a completed-but-unrated member favor: it's parked locally to
-      // drive the rating prompt and the server's active set never includes it.
-      const curM = memberFavorRef.current;
-      const nextM = !member && curM?.status === 'completed' ? curM : member;
-      setMemberFavor(nextM);
+      const { members, pal } = splitActive(res, user?.id ?? '');
+      // Preserve completed-but-unrated member favors: parked locally to drive the
+      // rating prompt, the server's active set never includes them.
+      const serverIds = new Set(members.map((f) => f.id));
+      const parked = memberFavorsRef.current.filter((lf) => !serverIds.has(lf.id) && lf.status === 'completed');
+      const next = sortMemberFavors([...members, ...parked]);
+      setMemberFavors(next);
       setPalFavor(pal);
-      // Return BOTH fresh slots so callers (notification-tap routing) can match
-      // the tapped favorId to the right role without depending on a re-render to
-      // refresh the slot refs.
-      return { member: nextM, pal };
+      // Return the fresh member LIST + pal so callers (notification-tap routing)
+      // can match the tapped favorId without depending on a re-render.
+      return { members: next, pal };
     } catch {
-      return { member: null, pal: null };
+      return { members: memberFavorsRef.current, pal: palFavorRef.current };
     }
   }, [user]);
 
@@ -1051,19 +1039,24 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // Member books a specific pal. Server-confirmed (NOT optimistic): a failed
   // assign must never leave the client showing a match the server never made.
-  const assignPal = useCallback(async (palId: string): Promise<boolean> => {
-    const id = memberFavor?.id;
+  const assignPal = useCallback(async (palId: string, favorId?: string): Promise<boolean> => {
+    // Book a pal for a specific open favor (defaults to the primary). Only a
+    // 'requested' favor can be assigned.
+    const target = favorId
+      ? memberFavorsRef.current.find((f) => f.id === favorId)
+      : memberFavorsRef.current.find((f) => f.status === 'requested');
+    const id = target?.id;
     if (!id) return false;
     try {
       const { favor } = await assignPalApi(id, palId);
-      setMemberFavor(favor);
+      upsertMemberFavor(favor);
       setPalCanceled(false);
       lastFavorWriteRef.current = Date.now();
       return true;
     } catch {
       return false;
     }
-  }, [memberFavor]);
+  }, []);
 
   const finishFavorAsPal = useCallback(async (): Promise<{ ok: boolean; awaitingRelease?: true; payout?: number; reason?: string }> => {
     const f = palFavor;
@@ -1114,7 +1107,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     try {
       const { favor, payout, ledgerStatus } = await releaseFavorApi(favorId);
       lastFavorWriteRef.current = Date.now();
-      if (memberFavorRef.current?.id === favor.id) setMemberFavor(favor);
+      // Swap the completed record in (keyed by id) so the rating prompt shows;
+      // other active favors in the list are untouched.
+      if (memberFavorsRef.current.some((f) => f.id === favor.id)) upsertMemberFavor(favor);
       void Promise.all([getTransactionsApi(), getFavorsApi()])
         .then(([t, h]) => { setTransactions(t.transactions); setHistory(h.favors); })
         .catch(() => undefined);
@@ -1407,7 +1402,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       // Gate on ACTIVE status, not mere non-null: a completed-but-unrated member
       // favor parked for the rating prompt must not block discovering a remote
       // booking (the 4s poll doesn't run for it either).
-      const mActive = !!memberFavorRef.current && ACTIVE.includes(memberFavorRef.current.status);
+      const mActive = memberFavorsRef.current.some((f) => ACTIVE.includes(f.status));
       const pActive = !!palFavorRef.current && ACTIVE.includes(palFavorRef.current.status);
       if (!mActive && !pActive) void refreshActive();
     }, 20000);
@@ -1423,7 +1418,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       signup, verifyOtp, submitVetting, login, logout, deleteAccount, updateProfile, changePassword,
       setRole, setStatus, setNotifyFavors, setPalRadius, setPalHome, acceptPalAgreement,
       pals, draftFavor, setDraft, clearDraft,
-      activeMemberFavor: memberFavor, activePalFavor: palFavor,
+      activeMemberFavor: memberFavor, activeMemberFavors: memberFavors, activePalFavor: palFavor,
       activePal: palById(memberFavor?.palId) ?? null, palById, history,
       palCanceled, clearPalCanceled, memberCanceled, clearMemberCanceled, locationDenied,
       requestFavor, advanceFavor, cancelFavor, rateFavor, releaseFavor, incomingFavors, refreshIncoming, acceptFavor,
@@ -1437,7 +1432,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }),
     [user, restoring, maintenance, updateRequired, suspended, recheckConfig, signup, verifyOtp, submitVetting, login, logout, deleteAccount, updateProfile, changePassword, setRole, setStatus,
       setNotifyFavors, setPalRadius, setPalHome, acceptPalAgreement,
-      pals, draftFavor, setDraft, clearDraft, memberFavor, palFavor, palCanceled, clearPalCanceled, memberCanceled, clearMemberCanceled, locationDenied, palById, history, requestFavor, advanceFavor, cancelFavor,
+      pals, draftFavor, setDraft, clearDraft, memberFavor, memberFavors, palFavor, palCanceled, clearPalCanceled, memberCanceled, clearMemberCanceled, locationDenied, palById, history, requestFavor, advanceFavor, cancelFavor,
       rateFavor, releaseFavor, incomingFavors, refreshIncoming, acceptFavor, acceptOffer, refreshActive, declineFavor, abandonFavor, assignPal, finishFavorAsPal, rateMember, blockedUsers, reportUser,
       blockUser, unblockUser, cards, addCard, removeCard, transactions, earnings, cashOut,
       paymentsLive, startAddCard, syncCards, connectOnboard, connectStatus,

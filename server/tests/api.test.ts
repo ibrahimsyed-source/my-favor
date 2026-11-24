@@ -236,35 +236,45 @@ test('full favor lifecycle: request → accept → advance → finish → releas
   assert.ok(earnings.json.earnings.length >= 1, 'pal has an earning');
 });
 
-test('one active request per member: a second create 409s until the first ends', async () => {
+test('member favor cap: up to 5 active at once, the 6th 409s until one ends', async () => {
   const member = await makeUser('member');
   const loc = { lat: 30.26, lng: -97.74, address: '1 Main St' };
-  const first = await api('/api/favors', {
+  const ids: string[] = [];
+  for (let i = 1; i <= 5; i++) {
+    const r = await api('/api/favors', {
+      method: 'POST',
+      token: member.token,
+      body: { tier: 'tiny', description: `Errand ${i}`, location: loc },
+    });
+    assert.equal(r.status, 201, `create ${i} succeeds under the cap`);
+    ids.push(r.json.favor.id);
+  }
+
+  // The cap bounds the open-board / notification fan-out per member.
+  const sixth = await api('/api/favors', {
     method: 'POST',
     token: member.token,
-    body: { tier: 'tiny', description: 'First errand', location: loc },
+    body: { tier: 'small', description: 'One too many', location: loc },
   });
-  assert.equal(first.status, 201);
+  assert.equal(sixth.status, 409, 'sixth create is refused at the cap');
+  assert.match(sixth.json.error.message, /up to 5 active favors/i);
 
-  // The client UI has exactly one member-favor slot, so a second concurrent
-  // request is refused while ANY member favor is in an active status.
-  const second = await api('/api/favors', {
-    method: 'POST',
-    token: member.token,
-    body: { tier: 'small', description: 'Second errand', location: loc },
-  });
-  assert.equal(second.status, 409, 'second create is refused while one is active');
-  assert.match(second.json.error.message, /finish or cancel your current favor/i);
+  // GET /active carries the FULL member list; the legacy single slot mirrors
+  // its head so pre-list clients keep working.
+  const active = await api('/api/favors/active', { token: member.token });
+  assert.equal(active.status, 200);
+  assert.equal(active.json.memberFavors.length, 5, 'active returns every live member favor');
+  assert.equal(active.json.memberFavor?.id, active.json.memberFavors[0].id, 'legacy slot mirrors the list head');
 
-  // Cancelling the open request frees the slot — the next create succeeds.
-  const cancel = await api(`/api/favors/${first.json.favor.id}/cancel`, { method: 'POST', token: member.token });
+  // Cancelling one frees a slot — the next create succeeds.
+  const cancel = await api(`/api/favors/${ids[0]}/cancel`, { method: 'POST', token: member.token });
   assert.equal(cancel.status, 200);
-  const third = await api('/api/favors', {
+  const again = await api('/api/favors', {
     method: 'POST',
     token: member.token,
-    body: { tier: 'small', description: 'Third errand', location: loc },
+    body: { tier: 'small', description: 'Sixth errand, now under the cap', location: loc },
   });
-  assert.equal(third.status, 201, 'slot reopens after cancel');
+  assert.equal(again.status, 201, 'slot reopens after cancel');
 });
 
 test('authorization: non-participant cannot read a favor', async () => {

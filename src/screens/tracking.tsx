@@ -88,11 +88,19 @@ const MapChip: React.FC<{ label: string; top: string; left: string }> = ({ label
 // 1) FavorTracking — the light-map screen with the white bottom sheet.
 //    Minimized <-> Expanded (tap the handle); Arrived states; overlay modals.
 // ---------------------------------------------------------------------------
-export const FavorTracking = ({ navigation }: any) => {
+export const FavorTracking = ({ navigation, route }: any) => {
   const s = useStore();
   const insets = useSafeAreaInsets();
-  const fav = s.activeMemberFavor;
-  const pal = s.activePal;
+  // A member can have several favors in flight: a favorId param (from the pill,
+  // Home strip, or a notification) picks WHICH one this screen tracks; without
+  // one, fall back to the primary slot (activeMemberFavors[0]).
+  const routeFavorId: string | undefined = route?.params?.favorId;
+  const fav = routeFavorId
+    ? s.activeMemberFavors.find((f) => f.id === routeFavorId) ?? null
+    : s.activeMemberFavor;
+  // THIS favor's pal — not the store's single activePal, which is derived from
+  // the primary slot and can belong to a different favor.
+  const pal = s.palById(fav?.palId) ?? null;
 
   const [expanded, setExpanded] = useState(false);
   const [callVisible, setCallVisible] = useState(false);
@@ -245,7 +253,7 @@ export const FavorTracking = ({ navigation }: any) => {
   const confirmCancel = async () => {
     if (cancelBusy) return;
     setCancelBusy(true);
-    const res = await s.cancelFavor();
+    const res = await s.cancelFavor(fav?.id);
     setCancelBusy(false);
     setCancelVisible(false);
     if (res.ok) {
@@ -523,7 +531,7 @@ export const FavorTracking = ({ navigation }: any) => {
               <TouchableOpacity
                 style={styles.blackBtn}
                 activeOpacity={0.85}
-                onPress={() => navigation.navigate('OrderComplete')}
+                onPress={() => navigation.navigate('OrderComplete', fav ? { favorId: fav.id } : undefined)}
                 accessibilityRole="button"
                 accessibilityLabel="Rate your Favor Pal"
               >
@@ -701,7 +709,7 @@ export const FavorTracking = ({ navigation }: any) => {
             onPress: () => {
               s.clearPalCanceled();
               navigation.popToTop();
-              navigation.navigate('Searching');
+              navigation.navigate('Searching', fav ? { favorId: fav.id } : undefined);
             },
           },
           {
@@ -736,8 +744,12 @@ const TIPS = [
   { key: 'other', label: 'Other', value: undefined },
 ] as const;
 
-export const OrderComplete = ({ navigation }: any) => {
+export const OrderComplete = ({ navigation, route }: any) => {
   const s = useStore();
+  // WHICH completed favor is being rated — tracking passes its favor's id so a
+  // member with two unrated favors can't rate the wrong one. No param → the
+  // store's default (first completed in the list).
+  const rateFavorId: string | undefined = route?.params?.favorId;
   // Poppins Regular isn't registered app-wide; expo-font caches globally so
   // this resolves instantly after the first mount anywhere in the app.
   const [fontsReady] = useFonts({ Poppins_400Regular });
@@ -767,7 +779,7 @@ export const OrderComplete = ({ navigation }: any) => {
   const onSubmit = async () => {
     if (submitBusy) return;
     setSubmitBusy(true);
-    const ok = await s.rateFavor(rating, feedback, tip);
+    const ok = await s.rateFavor(rating, feedback, tip, rateFavorId);
     setSubmitBusy(false);
     if (!ok) {
       setSubmitError(true);

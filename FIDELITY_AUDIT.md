@@ -49,6 +49,14 @@ support). Do not "restore" the baked map images on native in a future fidelity p
   card): NOW or a date/time up to 90 days out, reflected on the pill label and on a new "When"
   row in the Favor Summary (no v.2 frame shows either). Do not "restore" the static pill or
   remove the When row in a future fidelity pass.
+  ⚠️ DELIBERATE DIVERGENCE (2026-11-24, product decision — multiple active favors): a member can
+  now run up to 5 favors at once (server cap in favor.routes.ts). Member Home gained an
+  "Your active favors" horizontal strip (ActiveFavorsStrip in dashboard.tsx) between the dark
+  header and the tier tiles — ink cards, one per live request, tap → Searching/FavorTracking
+  with { favorId }. It renders ONLY when the app-wide ActiveFavorPill can't cover everything
+  (2+ active member favors, or the pill is occupied by a pal-side job). The pill itself now
+  shows the most actionable favor + a "+N" badge. No v.2 frame shows any of this — do not
+  remove it in a future fidelity pass.
 - **Tab bar (bottom group 414×88)** — REBUILT: black bar; HOME = red rounded-square tile (~41pt,
   white house outline) + red label; ACCOUNT person; ACTIVITY history-clock + red badge; labels
   Poppins Medium 8; white home-indicator line. NOTE: request-flow screens (ConfirmAddress

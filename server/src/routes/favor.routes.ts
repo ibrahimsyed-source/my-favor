@@ -16,6 +16,10 @@ favorRouter.use(authenticate);
 
 const ACTIVE_STATUSES = ['requested', 'matched', 'enroute', 'arrived', 'in_progress'];
 
+// A member may have several favors going at once, but it's bounded so one member
+// can't flood the open board / notification fan-out with unlimited requests.
+const MAX_ACTIVE_MEMBER_FAVORS = 5;
+
 // Stable signed-64-bit key for a per-member Postgres advisory lock (FNV-1a over
 // the member id). Concurrent POST /favors for the SAME member serialize on this
 // one lock so the one-active-request check and the insert are effectively atomic;
@@ -284,13 +288,12 @@ favorRouter.post(
     }
     const { serviceFee, transactionFee, total } = computeFees(base);
 
-    // One active request per member: the client UI has exactly one member-favor
-    // slot, so a second concurrent request could never be tracked or cancelled.
-    // (Also bounds the notification fan-out per member.) The count→create pair is
-    // a TOCTOU: concurrent creates (double-tap, retry storm) each saw count 0 and
-    // all inserted. Serialize per member with a Postgres advisory XACT lock so
-    // the check and the insert are effectively atomic for a given member — the
-    // lock is keyed on a stable bigint hash of the member id and auto-releases at
+    // A member can have up to MAX_ACTIVE_MEMBER_FAVORS active requests at once.
+    // The count→create pair is a TOCTOU: concurrent creates (double-tap, retry
+    // storm) each read a count below the cap and all insert, blowing past it.
+    // Serialize per member with a Postgres advisory XACT lock so the check and
+    // the insert are effectively atomic for a given member — the lock is keyed
+    // on a stable bigint hash of the member id and auto-releases at
     // COMMIT/ROLLBACK. Different members take different keys, so this doesn't
     // serialize unrelated traffic.
     const favor = await prisma.$transaction(async (tx) => {
@@ -300,8 +303,8 @@ favorRouter.post(
       const activeCount = await tx.favor.count({
         where: { memberId: req.user!.id, status: { in: ACTIVE_STATUSES } },
       });
-      if (activeCount > 0) {
-        throw conflict('Finish or cancel your current favor before requesting another.');
+      if (activeCount >= MAX_ACTIVE_MEMBER_FAVORS) {
+        throw conflict(`You can have up to ${MAX_ACTIVE_MEMBER_FAVORS} active favors at once — finish or cancel one first.`);
       }
       return tx.favor.create({
         data: {
@@ -362,9 +365,12 @@ favorRouter.get(
   '/active',
   asyncHandler(async (req, res) => {
     const me = req.user!.id;
-    const [liveMemberFavor, livePalFavor] = await Promise.all([
-      prisma.favor.findFirst({
-        where: { memberId: me, status: { in: ACTIVE_STATUSES } },
+    // A member can have SEVERAL favors in flight now: return the full list
+    // (live-first, then finished-awaiting-release), newest first within each
+    // group. The pal side stays single (a pal does one job at a time).
+    const [memberRows, livePalFavor] = await Promise.all([
+      prisma.favor.findMany({
+        where: { memberId: me, status: { in: [...ACTIVE_STATUSES, 'pending_release'] } },
         orderBy: { createdAt: 'desc' },
         include: participantInclude,
       }),
@@ -374,24 +380,25 @@ favorRouter.get(
         include: participantInclude,
       }),
     ]);
-    const [memberFavor, palFavor] = await Promise.all([
-      liveMemberFavor ??
-        prisma.favor.findFirst({
-          where: { memberId: me, status: 'pending_release' },
-          orderBy: { createdAt: 'desc' },
-          include: participantInclude,
-        }),
-      livePalFavor ??
-        prisma.favor.findFirst({
-          where: { palId: me, status: 'pending_release' },
-          orderBy: { createdAt: 'desc' },
-          include: participantInclude,
-        }),
-    ]);
-    const legacy = palFavor ?? memberFavor;
+    // Live-first: a favor still in flight outranks one merely awaiting release,
+    // so memberFavors[0] (the legacy single slot) matches the old behavior.
+    const memberRowsOrdered = [
+      ...memberRows.filter((f) => f.status !== 'pending_release'),
+      ...memberRows.filter((f) => f.status === 'pending_release'),
+    ];
+    const palFavor = livePalFavor ??
+      (await prisma.favor.findFirst({
+        where: { palId: me, status: 'pending_release' },
+        orderBy: { createdAt: 'desc' },
+        include: participantInclude,
+      }));
+    const memberFavors = memberRowsOrdered.map(publicFavor);
+    const memberFavor = memberFavors[0] ?? null; // legacy single slot (live-first)
+    const legacy = palFavor ? publicFavor(palFavor) : memberFavor;
     res.json({
-      favor: legacy ? publicFavor(legacy) : null,
-      memberFavor: memberFavor ? publicFavor(memberFavor) : null,
+      favor: legacy ?? null,
+      memberFavor,
+      memberFavors,
       palFavor: palFavor ? publicFavor(palFavor) : null,
     });
   }),

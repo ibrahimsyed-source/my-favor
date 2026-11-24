@@ -28,7 +28,9 @@ export type RootStackParamList = {
   ConfirmAddress: undefined;
   FavorSummary: undefined;
   SelectPayment: undefined;
-  Searching: undefined;
+  // favorId picks WHICH of the member's (possibly several) active favors the
+  // screen shows; omitted → the primary slot (activeMemberFavors[0]).
+  Searching: { favorId?: string } | undefined;
   ProviderResults: undefined;
   ProviderDetail: {
     palId: string;
@@ -40,8 +42,8 @@ export type RootStackParamList = {
     };
   };
   MemberProfile: { userId: string };
-  FavorTracking: undefined;
-  OrderComplete: undefined;
+  FavorTracking: { favorId?: string } | undefined;
+  OrderComplete: { favorId?: string } | undefined;
 
   // --- Pal: provide-a-favor flow ---
   BrowseFavors: undefined; // list of all open favor requests to browse + accept

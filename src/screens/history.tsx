@@ -410,7 +410,7 @@ export const FavorHistoryDetail = ({ navigation, route }: any) => {
   const favorId: string | undefined = route?.params?.favorId;
   const storeFavor: Favor | undefined =
     s.history.find((f) => f.id === favorId) ??
-    (s.activeMemberFavor && s.activeMemberFavor.id === favorId ? s.activeMemberFavor : undefined) ??
+    s.activeMemberFavors.find((f) => f.id === favorId) ??
     (s.activePalFavor && s.activePalFavor.id === favorId ? s.activePalFavor : undefined);
   // The History list re-pulls /api/favors locally, so it can show rows the
   // store's history doesn't carry yet. When the store lookup misses, try one
@@ -473,9 +473,9 @@ export const FavorHistoryDetail = ({ navigation, route }: any) => {
     setSubmitting(true);
     setSubmitError(null);
     try {
-      if (s.activeMemberFavor?.id === favor.id) {
+      if (s.activeMemberFavors.some((f) => f.id === favor.id)) {
         // The store action owns the active favor (clears it + syncs history).
-        const ok = await s.rateFavor(rating, feedback.trim(), tipVal || undefined);
+        const ok = await s.rateFavor(rating, feedback.trim(), tipVal || undefined, favor.id);
         if (!ok) {
           setSubmitError('Could not submit your rating. Check your connection and try again.');
           return;

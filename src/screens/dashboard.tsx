@@ -455,6 +455,81 @@ export function Home(props: any) {
   return s.user?.role === 'pal' ? <PalHome {...props} /> : <MemberHome {...props} />;
 }
 
+// ---------------------------------------------------------------------------
+// Active-favors strip — a member can now run SEVERAL favors at once, but the
+// app-wide ActiveFavorPill only surfaces the single most actionable one. This
+// strip lists every live request so each stays reachable; it renders only when
+// the pill alone can't cover them (2+ actives, or the pill is occupied by a
+// pal-side job). Functional divergence from the Figma frame, same v.2 language.
+// ---------------------------------------------------------------------------
+const STRIP_LIVE = ['requested', 'matched', 'enroute', 'arrived', 'in_progress', 'pending_release'];
+
+const stripStatus = (f: Favor): string => {
+  switch (f.status) {
+    case 'requested': {
+      if (f.scheduledFor != null && f.scheduledFor > Date.now()) return 'Scheduled';
+      const n = (f.offers ?? []).filter((o) => o.status === 'pending').length;
+      return n > 0 ? `${n} offer${n === 1 ? '' : 's'} to review` : 'Finding your Pal…';
+    }
+    case 'matched':
+    case 'enroute': return 'Pal on the way';
+    case 'arrived': return 'Pal has arrived';
+    case 'in_progress': return 'In progress';
+    case 'pending_release': return 'Release payment';
+    case 'completed': return 'Rate your Pal';
+    default: return '';
+  }
+};
+
+function ActiveFavorsStrip({ navigation }: any) {
+  const s = useStore();
+  const favs = s.activeMemberFavors.filter(
+    (f) => STRIP_LIVE.includes(f.status) || f.status === 'completed',
+  );
+  // The pill shows the pal job while one is physically in motion — the member's
+  // own favors need this strip then even if there's only one of them.
+  const palJobBusy =
+    !!s.activePalFavor &&
+    STRIP_LIVE.includes(s.activePalFavor.status) &&
+    s.activePalFavor.status !== 'pending_release';
+  if (favs.length < 2 && !(favs.length === 1 && palJobBusy)) return null;
+
+  return (
+    <View style={styles.stripWrap}>
+      <Text style={styles.stripHeading}>Your active favors</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 20 }}>
+        {favs.map((f) => {
+          const tierLabel = FAVOR_TIERS[f.tier as keyof typeof FAVOR_TIERS]?.label ?? 'Custom Favor';
+          const st = stripStatus(f);
+          return (
+            <TouchableOpacity
+              key={f.id}
+              activeOpacity={0.85}
+              onPress={() =>
+                navigation.navigate(
+                  f.status === 'requested' ? 'Searching' : 'FavorTracking',
+                  { favorId: f.id },
+                )
+              }
+              accessibilityRole="button"
+              accessibilityLabel={`${tierLabel}, $${f.price.toFixed(2)}. ${st}. Open favor`}
+              style={styles.stripCard}
+            >
+              <View style={{ flexShrink: 1 }}>
+                <Text style={styles.stripTitle} numberOfLines={1}>
+                  {tierLabel} · ${f.price.toFixed(2)}
+                </Text>
+                <Text style={styles.stripSub} numberOfLines={1}>{st}</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={15} color="rgba(255,255,255,0.6)" style={{ marginLeft: 8 }} />
+            </TouchableOpacity>
+          );
+        })}
+      </ScrollView>
+    </View>
+  );
+}
+
 function MemberHome({ navigation }: any) {
   const insets = useSafeAreaInsets();
   const s = useStore();
@@ -563,6 +638,9 @@ function MemberHome({ navigation }: any) {
             Choose the cost of favor based on the amount of effort required.
           </Text>
         </View>
+
+        {/* ---- ACTIVE FAVORS (only when several are in flight) ----------- */}
+        <ActiveFavorsStrip navigation={navigation} />
 
         {/* ---- TIER TILES ------------------------------------------------ */}
         <View style={styles.tileRow}>
@@ -759,6 +837,28 @@ const styles = StyleSheet.create({
   // Tier tiles — flexed (not a fixed 4×82 sum) so the row fits 320–430pt
   // screens: tiles share the width equally, capped at the frame's 82pt, with
   // columnGap as the minimum gutter on narrow devices.
+  // Active-favors strip (multi-favor entry points; see ActiveFavorsStrip).
+  stripWrap: { marginTop: 18 },
+  stripHeading: {
+    fontFamily: P600,
+    fontSize: 13,
+    color: INK,
+    paddingHorizontal: 23,
+    marginBottom: 8,
+  },
+  stripCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: INK,
+    borderRadius: 14,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    marginRight: 10,
+    maxWidth: 240,
+  },
+  stripTitle: { fontFamily: P500, fontSize: 12, color: WHITE },
+  stripSub: { fontFamily: P400, fontSize: 11, color: 'rgba(255,255,255,0.65)', marginTop: 1 },
+
   tileRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',

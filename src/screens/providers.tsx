@@ -468,7 +468,7 @@ const FavorPalProfile: React.FC<{
 // the pal header, stats, bio and the latest review quote.
 // ---------------------------------------------------------------------------
 export const ProviderDetail = ({ navigation, route }: any) => {
-  const { pals, assignPal, activeMemberFavor, blockedUsers } = useStore();
+  const { pals, assignPal, activeMemberFavors, blockedUsers } = useStore();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const [fontsLoaded] = useFonts({ Poppins_400Regular, Poppins_400Regular_Italic });
@@ -524,20 +524,23 @@ export const ProviderDetail = ({ navigation, route }: any) => {
       fail('You’ve blocked this pal. Unblock them from Settings if you’d like to book them.');
       return;
     }
-    const f = activeMemberFavor;
-    if (!f || !ACTIVE_STATUSES.includes(f.status)) {
+    // A member can have several favors in flight — book this pal onto the
+    // newest still-unmatched one (the list is live-first, newest first).
+    const actives = activeMemberFavors.filter((x) => ACTIVE_STATUSES.includes(x.status));
+    const f = actives.find((x) => BOOKABLE.includes(x.status));
+    if (actives.length === 0) {
       fail('You need an open favor request to book a pal — post a favor first, then book them from here.');
       return;
     }
-    if (!BOOKABLE.includes(f.status)) {
-      fail('Your current favor already has a pal. Finish or cancel it before booking someone else.');
+    if (!f) {
+      fail('Your active favors already have pals. Finish or cancel one before booking someone else.');
       return;
     }
     setBooking(true);
-    const ok = await assignPal(pal.id);
+    const ok = await assignPal(pal.id, f.id);
     setBooking(false);
     setShowProfile(false);
-    if (ok) navigation.navigate('FavorTracking');
+    if (ok) navigation.navigate('FavorTracking', { favorId: f.id });
     else {
       setBookError(
         'The booking didn’t go through — your favor may have just been matched, or this pal may no longer be available. Please try again.',

@@ -271,8 +271,8 @@ export const FavorSummary = ({ navigation }: any) => {
   const [requesting, setRequesting] = useState(false);
   // The "When" row's schedule picker, bound to the draft.
   const [whenOpen, setWhenOpen] = useState(false);
-  // requestFavor's { ok:false } result — 'active_exists' gets a VIEW CURRENT
-  // FAVOR modal; every other reason shows the server's message verbatim.
+  // requestFavor's { ok:false } result — 'active_exists' (the 5-favor cap) gets
+  // a VIEW ACTIVE FAVOR modal; every other reason shows the server's message.
   const [requestFail, setRequestFail] = useState<{ reason: string; code?: 'active_exists' } | null>(null);
 
   // Payments are waived while Stripe is in sandbox: REQUEST FAVOR NOW posts the
@@ -292,17 +292,22 @@ export const FavorSummary = ({ navigation }: any) => {
     setRequesting(false);
     if (res.ok) {
       // replace (not navigate): the favor now exists, so drop this summary from
-      // the stack — back must never return to a live REQUEST button.
-      navigation.replace('Searching');
+      // the stack — back must never return to a live REQUEST button. favorId
+      // pins Searching to THIS favor (a member can have several in flight).
+      navigation.replace('Searching', { favorId: res.favor.id });
       return;
     }
     setRequestFail(res);
   };
 
-  // The one member slot is taken — jump to wherever that favor lives.
+  // At the active-favor cap — jump to the newest live favor.
   const viewCurrentFavor = () => {
     setRequestFail(null);
-    navigation.replace(activeMemberFavor?.status === 'requested' ? 'Searching' : 'FavorTracking');
+    const f = activeMemberFavor;
+    navigation.replace(
+      f?.status === 'requested' ? 'Searching' : 'FavorTracking',
+      f ? { favorId: f.id } : undefined,
+    );
   };
 
   if (!fontsReady) return <View style={{ flex: 1, backgroundColor: WHITE }} />;
@@ -327,9 +332,9 @@ export const FavorSummary = ({ navigation }: any) => {
       </View>
       <AlertModal
         visible={requestFail != null}
-        title={requestFail?.code === 'active_exists' ? 'You already have a favor' : 'Request Failed'}
+        title={requestFail?.code === 'active_exists' ? 'Favor limit reached' : 'Request Failed'}
         message={requestFail?.reason ?? ''}
-        buttonLabel={requestFail?.code === 'active_exists' ? 'VIEW CURRENT FAVOR' : 'OK'}
+        buttonLabel={requestFail?.code === 'active_exists' ? 'VIEW ACTIVE FAVOR' : 'OK'}
         onPrimary={requestFail?.code === 'active_exists' ? viewCurrentFavor : undefined}
         secondaryLabel={requestFail?.code === 'active_exists' ? 'Not now' : undefined}
         onClose={() => setRequestFail(null)}
@@ -389,19 +394,23 @@ export const SelectPayment = ({ navigation }: any) => {
       // replace (not navigate): the favor is now created + charged, so drop this
       // payment sheet from the stack — a back gesture must never return to a live
       // Pay button that would re-submit and double-charge.
-      navigation.replace('Searching');
+      navigation.replace('Searching', { favorId: res.favor.id });
       return;
     }
     // Offline / 409 / 500 from createFavorApi: surface the server's reason (an
-    // 'active_exists' gets the VIEW CURRENT FAVOR modal) rather than failing
-    // silently, and let the member retry.
+    // 'active_exists' — the 5-favor cap — gets the VIEW ACTIVE FAVOR modal)
+    // rather than failing silently, and let the member retry.
     setPayFail(res);
   };
 
-  // The one member slot is taken — jump to wherever that favor lives.
+  // At the active-favor cap — jump to the newest live favor.
   const viewCurrentFavor = () => {
     setPayFail(null);
-    navigation.replace(activeMemberFavor?.status === 'requested' ? 'Searching' : 'FavorTracking');
+    const f = activeMemberFavor;
+    navigation.replace(
+      f?.status === 'requested' ? 'Searching' : 'FavorTracking',
+      f ? { favorId: f.id } : undefined,
+    );
   };
 
   if (!fontsReady) return <View style={{ flex: 1, backgroundColor: WHITE }} />;
@@ -526,9 +535,9 @@ export const SelectPayment = ({ navigation }: any) => {
 
       <AlertModal
         visible={payFail != null}
-        title={payFail?.code === 'active_exists' ? 'You already have a favor' : 'Payment Failed'}
+        title={payFail?.code === 'active_exists' ? 'Favor limit reached' : 'Payment Failed'}
         message={payFail?.reason ?? ''}
-        buttonLabel={payFail?.code === 'active_exists' ? 'VIEW CURRENT FAVOR' : 'OK'}
+        buttonLabel={payFail?.code === 'active_exists' ? 'VIEW ACTIVE FAVOR' : 'OK'}
         onPrimary={payFail?.code === 'active_exists' ? viewCurrentFavor : undefined}
         secondaryLabel={payFail?.code === 'active_exists' ? 'Not now' : undefined}
         onClose={() => setPayFail(null)}
@@ -625,12 +634,22 @@ function PalProfileModal({ palId, onClose }: { palId: string | null; onClose: ()
 // ===========================================================================
 // 3. Searching  (v.2 #125:10708 — white waiting modal over the dimmed map)
 // ===========================================================================
-export const Searching = ({ navigation }: any) => {
+export const Searching = ({ navigation, route }: any) => {
   const fontsReady = usePoppins();
   const {
-    activeMemberFavor: activeFavor, activePal, acceptOffer,
+    activeMemberFavor, activeMemberFavors, palById, acceptOffer,
     cancelFavor, palCanceled, clearPalCanceled,
   } = useStore();
+  // A member can have several favors in flight: the favorId param (set when the
+  // request was created, or by the pill/notification routing) pins this screen
+  // to ONE of them; without it, the primary slot.
+  const routeFavorId: string | undefined = route?.params?.favorId;
+  const activeFavor = routeFavorId
+    ? activeMemberFavors.find((f) => f.id === routeFavorId) ?? null
+    : activeMemberFavor;
+  // THIS favor's pal — the store's single activePal tracks the primary slot,
+  // which may be a different favor entirely.
+  const activePal = palById(activeFavor?.palId) ?? null;
   // Cancel-while-waiting. The confirm copy quotes computeCancellation LIVE: the
   // 4s poll can match the favor while the modal is open, and a matched cancel
   // charges a fee — the modal must never promise "you won't be charged" then.
@@ -731,7 +750,7 @@ export const Searching = ({ navigation }: any) => {
   const onConfirmCancel = async () => {
     if (cancelBusy) return;
     setCancelBusy(true);
-    const res = await cancelFavor();
+    const res = await cancelFavor(activeFavor?.id);
     setCancelBusy(false);
     setCancelAsk(false);
     if (res.ok) {
@@ -881,7 +900,7 @@ export const Searching = ({ navigation }: any) => {
               </Text>
               <BlackButton
                 title="REVIEW & RELEASE PAYMENT"
-                onPress={() => navigation.reset({ index: 1, routes: [{ name: 'Tabs' }, { name: 'FavorTracking' }] })}
+                onPress={() => navigation.reset({ index: 1, routes: [{ name: 'Tabs' }, { name: 'FavorTracking', params: activeFavor ? { favorId: activeFavor.id } : undefined }] })}
                 style={{ marginTop: 20 }}
               />
               <TouchableOpacity
@@ -904,7 +923,7 @@ export const Searching = ({ navigation }: any) => {
               </Text>
               <BlackButton
                 title="RATE YOUR FAVOR PAL"
-                onPress={() => navigation.reset({ index: 1, routes: [{ name: 'Tabs' }, { name: 'FavorTracking' }] })}
+                onPress={() => navigation.reset({ index: 1, routes: [{ name: 'Tabs' }, { name: 'FavorTracking', params: activeFavor ? { favorId: activeFavor.id } : undefined }] })}
                 style={{ marginTop: 20 }}
               />
               <TouchableOpacity
@@ -951,7 +970,7 @@ export const Searching = ({ navigation }: any) => {
                 title="OKAY"
                 // Collapse the whole checkout flow: tracking sits directly on
                 // Tabs so back from tracking lands on Home, not a stale sheet.
-                onPress={() => navigation.reset({ index: 1, routes: [{ name: 'Tabs' }, { name: 'FavorTracking' }] })}
+                onPress={() => navigation.reset({ index: 1, routes: [{ name: 'Tabs' }, { name: 'FavorTracking', params: activeFavor ? { favorId: activeFavor.id } : undefined }] })}
                 style={{ marginTop: 20 }}
               />
             </>

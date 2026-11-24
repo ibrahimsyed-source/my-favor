@@ -185,7 +185,7 @@ type NotificationSlots = NotifSlots;
 export default function RootNavigator() {
   const {
     isAuthenticated, restoring, maintenance, updateRequired, suspended, recheckConfig, logout,
-    activeMemberFavor, activePalFavor, user, refreshActive,
+    activeMemberFavors, activePalFavor, user, refreshActive,
   } = useStore();
   const { theme } = useTheme();
   const nav = useContext(NavigationContainerRefContext);
@@ -193,8 +193,8 @@ export default function RootNavigator() {
   // Notification taps deep-link via the container ref. The listener subscribes
   // once per signed-in session; each tap reads the live favor slots at tap time
   // through a ref so the routing never acts on stale closures.
-  const slotsRef = useRef<NotificationSlots>({ activeMemberFavor, activePalFavor, user });
-  slotsRef.current = { activeMemberFavor, activePalFavor, user };
+  const slotsRef = useRef<NotificationSlots>({ activeMemberFavors, activePalFavor, user });
+  slotsRef.current = { activeMemberFavors, activePalFavor, user };
   useEffect(() => {
     if (!isAuthenticated || !nav) return;
     return addNotificationResponseListener(async (data) => {
@@ -203,14 +203,14 @@ export default function RootNavigator() {
       // If the tap names a favor we don't have loaded yet (cold start from a
       // killed app, or an idle pal whose slot only refreshes on the 20s tick),
       // pull fresh active favors FIRST so routing lands on the right screen
-      // instead of falling through to History. refreshActive returns both slots
-      // directly, so we don't wait on a re-render to see them.
+      // instead of falling through to History. refreshActive returns the fresh
+      // member LIST + pal directly, so we don't wait on a re-render.
       const fid = typeof data.favorId === 'string' ? data.favorId : undefined;
-      const have = !!fid && (slots.activePalFavor?.id === fid || slots.activeMemberFavor?.id === fid);
+      const have = !!fid && (slots.activePalFavor?.id === fid || slots.activeMemberFavors.some((f) => f.id === fid));
       if (fid && !have) {
         try {
-          const { member, pal } = await refreshActive();
-          slots = { activeMemberFavor: member, activePalFavor: pal, user: slotsRef.current.user };
+          const { members, pal } = await refreshActive();
+          slots = { activeMemberFavors: members, activePalFavor: pal, user: slotsRef.current.user };
         } catch { /* keep whatever slots we already have */ }
         if (!nav.isReady()) return;
       }
