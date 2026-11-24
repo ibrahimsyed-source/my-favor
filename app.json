@@ -129,6 +129,13 @@
         {
           "locationWhenInUsePermission": false
         }
+      ],
+      [
+        "expo-widgets",
+        {
+          "groupIdentifier": "group.com.myfavorapp.app",
+          "enablePushNotifications": true
+        }
       ]
     ],
     "extra": {
