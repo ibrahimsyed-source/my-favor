@@ -149,6 +149,11 @@ export const abandonFavorApi = (id: string) => apiRequest<{ ok: boolean }>(`/api
 export const assignPalApi = (id: string, palId: string) => apiRequest<{ favor: Favor }>(`/api/favors/${id}/assign`, { method: 'POST', auth: true, body: { palId } });
 export const advanceFavorApi = (id: string, status: string) => apiRequest<{ favor: Favor }>(`/api/favors/${id}/advance`, { method: 'POST', auth: true, body: { status } });
 export const updateFavorLocationApi = (id: string, lat: number, lng: number) => apiRequest<{ ok: boolean }>(`/api/favors/${id}/location`, { method: 'POST', auth: true, body: { lat, lng } });
+// The member's device registers (token) or clears (null) the ActivityKit push
+// token for its lock-screen Live Activity — the server then streams ETA/status
+// frames to it via APNs while the favor is in flight.
+export const registerFavorLiveActivityTokenApi = (id: string, token: string | null) =>
+  apiRequest<{ ok: boolean }>(`/api/favors/${id}/live-activity`, { method: 'POST', auth: true, body: { token } });
 // Finishing only marks the work done: the favor parks at 'pending_release' and
 // NO money moves until the member releases the payment (releaseFavorApi).
 export const finishFavorApi = (id: string) =>

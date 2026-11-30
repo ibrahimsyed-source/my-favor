@@ -124,6 +124,7 @@ under **"Ibrahim must do manually"** — each item needs a human account action
   | `RESEND_API_KEY` | Resend key for OTP email delivery. |
   | `OTP_FROM_EMAIL` | Verified sender address for OTP emails (sandbox until step 6). |
   | `GOOGLE_MAPS_SERVER_KEY` | Server-side Google key ("My Favor Server": Places API (New) + Geocoding) powering `/api/geo` autocomplete/geocoding. Blank = no suggestions and confirmed addresses fall back to demo coords. |
+  | `APNS_TEAM_ID` / `APNS_KEY_ID` / `APNS_PRIVATE_KEY` | APNs auth key for the member's lock-screen **Live Activity** (ETA/progress pushes). Create at developer.apple.com ▸ Keys ▸ "+" with "Apple Push Notifications service (APNs)" checked; Team ID is the 10-char id at the top-right of the membership page; the private key is the downloaded `.p8` file's full contents. Blank = the lock-screen card shows but never updates. |
   | `NODE_ENV` / `OTP_DEV_RETURN` | Already pinned in render.yaml (`production` / `false`). |
   | `PORT` | Injected by Render automatically — do not set. |
   (`STRIPE_PUBLISHABLE_KEY` and the client's Static-Maps `EXPO_PUBLIC_GOOGLE_MAPS_KEY`

@@ -134,7 +134,8 @@
         "expo-widgets",
         {
           "groupIdentifier": "group.com.myfavorapp.app",
-          "enablePushNotifications": true
+          "enablePushNotifications": true,
+          "frequentUpdates": true
         }
       ]
     ],

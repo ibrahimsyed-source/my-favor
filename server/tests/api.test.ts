@@ -6,6 +6,7 @@ import type { Server } from 'node:http';
 import { createApp } from '../src/app';
 import { prisma } from '../src/db';
 import { computeFees } from '../src/lib/money';
+import { buildLiveActivityPayload, LIVE_ACTIVITY_NAME } from '../src/lib/apns';
 import { selectBroadcastRecipients } from '../src/routes/favor.routes';
 
 // End-to-end API tests. Spins the real app up in-process against the dev SQLite
@@ -459,6 +460,79 @@ test('live location: rejected once the work is done (incl. pending_release)', as
     method: 'POST', token: pal.token, body: { lat: 30.30, lng: -97.75 },
   });
   assert.equal(post.status, 409, 'cannot share location on a finished favor');
+});
+
+test('live activity: member registers/clears the lock-screen token; others cannot', async () => {
+  const { member, pal, favorId } = await activeFavor({ advanceTo: 'enroute' });
+
+  // The member registers their device's ActivityKit push token.
+  const reg = await api(`/api/favors/${favorId}/live-activity`, {
+    method: 'POST', token: member.token, body: { token: 'la_tok_abc123' },
+  });
+  assert.equal(reg.status, 200);
+  const row = await prisma.favor.findUnique({ where: { id: favorId }, select: { liveActivityToken: true } });
+  assert.equal(row?.liveActivityToken, 'la_tok_abc123');
+
+  // Nobody but the member can attach a token to the favor — not even the pal.
+  const palReg = await api(`/api/favors/${favorId}/live-activity`, {
+    method: 'POST', token: pal.token, body: { token: 'la_tok_evil' },
+  });
+  assert.equal(palReg.status, 409, 'pal cannot register a live-activity token');
+
+  // The token is server-only: it must never ride any favor read.
+  const active = await api('/api/favors/active', { token: member.token });
+  assert.ok(!JSON.stringify(active.json).includes('la_tok_abc123'), 'token never serialized');
+
+  // GPS stream still flows with a token registered (APNs is disabled in test —
+  // the live-activity hook must soft-degrade, not break the location post).
+  const post = await api(`/api/favors/${favorId}/location`, {
+    method: 'POST', token: pal.token, body: { lat: 30.30, lng: -97.75 },
+  });
+  assert.equal(post.status, 200);
+
+  // Clearing (token: null) works in any state so an ending client can always
+  // clean up — here after the member cancels.
+  await api(`/api/favors/${favorId}/cancel`, { method: 'POST', token: member.token });
+  const clear = await api(`/api/favors/${favorId}/live-activity`, {
+    method: 'POST', token: member.token, body: { token: null },
+  });
+  assert.equal(clear.status, 200);
+  const cleared = await prisma.favor.findUnique({
+    where: { id: favorId },
+    select: { liveActivityToken: true, liveActivityStartMiles: true },
+  });
+  assert.equal(cleared?.liveActivityToken, null);
+  assert.equal(cleared?.liveActivityStartMiles, null);
+});
+
+test('live activity: cannot register onto a favor with no pal in flight', async () => {
+  const member = await makeUser('member');
+  const create = await api('/api/favors', {
+    method: 'POST',
+    token: member.token,
+    body: { tier: 'tiny', description: 'No pal yet', location: { lat: 30, lng: -97, address: 'X' } },
+  });
+  const reg = await api(`/api/favors/${create.json.favor.id}/live-activity`, {
+    method: 'POST', token: member.token, body: { token: 'la_tok_early' },
+  });
+  assert.equal(reg.status, 409, 'no live activity before a pal is attached');
+});
+
+test('live activity: APNs payload carries the widget name + stringified props', () => {
+  const payload = buildLiveActivityPayload({
+    event: 'end',
+    timestamp: 1234567890,
+    dismissalDate: 1234568490,
+    props: { palName: 'Jordan', statusLabel: 'finished your favor', etaAt: null, progress: 1, phase: 'done' },
+  }) as { aps: Record<string, unknown> };
+  assert.equal(payload.aps.timestamp, 1234567890);
+  assert.equal(payload.aps.event, 'end');
+  assert.equal(payload.aps['dismissal-date'], 1234568490);
+  const cs = payload.aps['content-state'] as { name: string; props: string };
+  assert.equal(cs.name, LIVE_ACTIVITY_NAME);
+  const props = JSON.parse(cs.props) as { palName: string; progress: number };
+  assert.equal(props.palName, 'Jordan');
+  assert.equal(props.progress, 1);
 });
 
 test('SECURITY: concurrent double-finish and double-release pay out exactly once', async () => {

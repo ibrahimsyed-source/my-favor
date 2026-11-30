@@ -295,17 +295,28 @@ geoRouter.get(
       olat: number; olng: number; dlat: number; dlng: number;
     }>(req);
 
-    const cacheKey = `${olat.toFixed(4)},${olng.toFixed(4)}>${dlat.toFixed(4)},${dlng.toFixed(4)}`;
-    const cached = directionsCacheGet(cacheKey);
-    if (cached) return res.json({ route: cached });
-
-    let flight = directionsInFlight.get(cacheKey);
-    if (!flight) {
-      flight = fetchRoute(olat, olng, dlat, dlng).finally(() => directionsInFlight.delete(cacheKey));
-      directionsInFlight.set(cacheKey, flight);
-    }
-    const route = await flight;
-    if (route) directionsCacheSet(cacheKey, route);
-    return res.json({ route });
+    return res.json({ route: await getRoute(olat, olng, dlat, dlng) });
   }),
 );
+
+// Cached + coalesced route lookup — the /directions handler above and the Live
+// Activity pusher (lib/live-activity.ts) share the same 30s cache and in-flight
+// dedupe, so the lock-screen ETA never double-spends a computeRoutes charge the
+// member's open tracking map just paid for.
+export async function getRoute(
+  olat: number, olng: number, dlat: number, dlng: number,
+): Promise<DirectionsRoute | null> {
+  if (!config.maps.enabled) return null;
+  const cacheKey = `${olat.toFixed(4)},${olng.toFixed(4)}>${dlat.toFixed(4)},${dlng.toFixed(4)}`;
+  const cached = directionsCacheGet(cacheKey);
+  if (cached) return cached;
+
+  let flight = directionsInFlight.get(cacheKey);
+  if (!flight) {
+    flight = fetchRoute(olat, olng, dlat, dlng).finally(() => directionsInFlight.delete(cacheKey));
+    directionsInFlight.set(cacheKey, flight);
+  }
+  const route = await flight;
+  if (route) directionsCacheSet(cacheKey, route);
+  return route;
+}

@@ -64,6 +64,14 @@ services:
         sync: false                 # blank = /api/uploads returns 503 and the app disables photo/avatar upload
       - key: SUPABASE_SERVICE_ROLE_KEY # Supabase service_role key — SERVER-ONLY (bypasses RLS; never in the app bundle)
         sync: false                 # requires the public `media` bucket to exist in Supabase ▸ Storage
+      - key: APNS_TEAM_ID           # Apple Developer Team ID (10 chars) for Live Activity pushes
+        sync: false                 # blank = lock-screen Live Activities never update past their start frame
+      - key: APNS_KEY_ID            # id of the APNs auth key (developer.apple.com ▸ Keys)
+        sync: false
+      - key: APNS_PRIVATE_KEY       # full .p8 contents (literal \n escapes OK) — SERVER-ONLY
+        sync: false
+      # APNS_BUNDLE_ID defaults to com.myfavorapp.app; APNS_USE_SANDBOX defaults
+      # to false (TestFlight + App Store use PRODUCTION APNs).
       # NOTE: STRIPE_PUBLISHABLE_KEY and the EXPO_PUBLIC_GOOGLE_MAPS_KEY used for
       # Static Maps images are CLIENT-side vars (EXPO_PUBLIC_* in the EAS build
       # environment) — the server never reads those. GOOGLE_MAPS_SERVER_KEY above

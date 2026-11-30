@@ -6,6 +6,7 @@ import {
 } from '../types';
 import { setSession, clearSession, getStoredRefresh, getStoredUser, setStoredUser, ApiError, setOnSessionExpired, setOnAccountSuspended } from '../api/client';
 import { startLiveLocation, stopLiveLocation } from '../lib/live-location';
+import { endAllFavorLiveActivities, syncFavorLiveActivities } from '../lib/favor-live-activity';
 import { registerForPushNotificationsAsync } from '../lib/notifications';
 import {
   signupApi, verifyOtpApi, loginApi, logoutApi, deleteAccountApi, changePasswordApi,
@@ -386,6 +387,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setHistory([]); setIncomingFavors([]); setCards([]); setTransactions([]); setEarnings([]);
     setThreads([]); setMessages([]); setNotifications([]); setBlockedUsers([]); setPals([]);
     setSuspended(false); // clear the gate so another account can sign in
+    endAllFavorLiveActivities(); // nothing should keep showing on the lock screen
   }, []);
 
   // If the API client hard-loses the session mid-flight (a refresh token is
@@ -554,6 +556,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       void stopLiveLocation();
     };
   }, [palBroadcastFavorId]);
+
+  // ---- lock-screen Live Activity (iOS): one activity per in-flight MEMBER
+  // favor, started/ended here. Content frames (ETA, progress, status) are
+  // pushed by the SERVER over APNs, so the activity keeps moving while the app
+  // is backgrounded or the phone is locked — the client never updates it. ----
+  useEffect(() => {
+    if (!user) { endAllFavorLiveActivities(); return; }
+    syncFavorLiveActivities(
+      memberFavorsRef.current,
+      (pid) => (pid ? palsRef.current.find((p) => p.id === pid)?.firstName : undefined),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, memberSig]);
 
   // Register this device for push notifications once a user is authenticated
   // (native only — web has no push token). Best-effort and keyed on the user id

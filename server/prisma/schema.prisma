@@ -144,6 +144,13 @@ model Favor {
   // push fires exactly once per favor even though location posts arrive ~every
   // 5s. Null = not yet sent.
   nearNotifiedAt DateTime?
+  // ActivityKit push token for the member device's lock-screen Live Activity
+  // (registered via POST /:id/live-activity). The server streams ETA/progress
+  // frames to it over APNs while the favor is in flight; cleared when the
+  // activity ends. liveActivityStartMiles pins the pal's approach distance at
+  // first fix so the progress bar is stable across server restarts.
+  liveActivityToken      String?
+  liveActivityStartMiles Float?
 
   status      String   @default("requested")
   scheduledFor DateTime?

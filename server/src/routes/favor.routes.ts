@@ -10,6 +10,7 @@ import { computeFees, computePayout, computeCancellation, FAVOR_TIERS, MIN_PRICE
 import { stripeEnabled, chargeFavor, chargeToPal, refundFavorCharge } from '../lib/stripe';
 import { sendPushNotification } from '../lib/push';
 import { haversineMiles, NEAR_MILES } from '../lib/geo';
+import { laOnLocation, laOnStatus, laEnd } from '../lib/live-activity';
 
 export const favorRouter = Router();
 favorRouter.use(authenticate);
@@ -885,6 +886,9 @@ favorRouter.post(
     });
     await prisma.favorEvent.create({ data: { favorId: req.params.id, status: 'requested', actorId: me } });
     await notify(favor.memberId, 'cancellation', 'Your Pal stepped back', 'Your Favor Pal had to release your favor — it is open again for another Pal.', { favorId: favor.id });
+    // Dismiss the member's lock-screen Live Activity (best-effort) — a NEW pal
+    // match starts a fresh one from the member's device.
+    void laEnd(favor.id, 'abandoned');
     res.json({ ok: true });
   }),
 );
@@ -978,6 +982,8 @@ favorRouter.post(
     });
     if (moved.count === 0) throw conflict('Favor status changed — please retry');
     await prisma.favorEvent.create({ data: { favorId: favor.id, status, actorId: me } });
+    // Phase frame for the member's lock-screen Live Activity (best-effort).
+    void laOnStatus(favor.id, status);
     if (status === 'arrived') {
       await notify(favor.memberId, 'arrived', 'Your Pal has arrived', 'Your Favor Pal is at the location.', { favorId: favor.id });
     }
@@ -1046,8 +1052,42 @@ favorRouter.post(
       throw conflict('Not sharing location for this favor');
     }
     res.json({ ok: true });
-    // Off the hot path: one-time proximity "almost here" push to the member.
+    // Off the hot path: one-time proximity "almost here" push to the member,
+    // and a throttled ETA/progress frame to the member's lock-screen Live
+    // Activity (both best-effort; neither slows the GPS stream).
     void maybeNotifyNear(req.params.id, me, lat, lng);
+    void laOnLocation(req.params.id, me, lat, lng);
+  }),
+);
+
+// POST /api/favors/:id/live-activity — the MEMBER's device registers (token)
+// or clears (null) the ActivityKit push token for its lock-screen Live
+// Activity. From registration on, the server is the single writer of frames
+// (see lib/live-activity.ts). Registration is only meaningful while a pal is
+// attached and moving; clearing is allowed in any state so an ending client
+// can always clean up.
+favorRouter.post(
+  '/:id/live-activity',
+  validate({
+    params: idParam,
+    body: z.object({ token: z.string().min(1).max(200).nullable() }),
+  }),
+  asyncHandler(async (req, res) => {
+    const me = req.user!.id;
+    const { token } = req.body as { token: string | null };
+    const updated = await prisma.favor.updateMany({
+      where: {
+        id: req.params.id,
+        memberId: me,
+        ...(token ? { status: { in: MOVING_STATUSES } } : {}),
+      },
+      data: {
+        liveActivityToken: token,
+        ...(token ? {} : { liveActivityStartMiles: null }),
+      },
+    });
+    if (updated.count === 0) throw conflict('Not tracking this favor');
+    res.json({ ok: true });
   }),
 );
 
@@ -1093,6 +1133,8 @@ favorRouter.post(
       `${meUser?.firstName ?? 'Your Favor Pal'} marked your favor as done. Review and release their payment.`,
       { favorId: favor.id },
     );
+    // Final "finished your favor" frame, then the lock-screen card dismisses.
+    void laEnd(favor.id, 'completed');
     res.json({ favor: publicFavor(updated), awaitingRelease: true });
   }),
 );
@@ -1277,6 +1319,8 @@ favorRouter.post(
     if (favor.palId) {
       await notify(favor.palId, 'cancellation', 'Favor cancelled', 'A favor you accepted was cancelled.', { favorId: favor.id });
     }
+    // Dismiss the member's lock-screen Live Activity (best-effort).
+    void laEnd(favor.id, 'cancelled');
     res.json({ favor: publicFavor(updated), cancellation });
   }),
 );

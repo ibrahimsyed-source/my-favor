@@ -57,6 +57,22 @@ const rawSchema = z.object({
   // route soft-degrades to 503 and the app hides photo/avatar upload.
   SUPABASE_URL: z.string().optional().default(''),
   SUPABASE_SERVICE_ROLE_KEY: z.string().optional().default(''),
+  // APNs auth-key credentials for lock-screen Live Activity pushes (the ONLY
+  // push path that can update an ActivityKit activity — Expo's push service
+  // can't). Create a Key with the Apple Push Notifications service enabled at
+  // developer.apple.com ▸ Keys; APNS_PRIVATE_KEY is the .p8 file's contents
+  // (literal \n escapes are fine). Leave blank to disable: Live Activities
+  // then show their start frame only and the in-app tracking still works.
+  APNS_TEAM_ID: z.string().optional().default(''),
+  APNS_KEY_ID: z.string().optional().default(''),
+  APNS_PRIVATE_KEY: z.string().optional().default(''),
+  APNS_BUNDLE_ID: z.string().optional().default('com.myfavorapp.app'),
+  // true = api.sandbox.push.apple.com (local dev builds). TestFlight and the
+  // App Store use PRODUCTION APNs — leave false on Render.
+  APNS_USE_SANDBOX: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
 });
 
 const parsed = rawSchema.safeParse(process.env);
@@ -133,6 +149,17 @@ export const config = {
     serverKey: env.GOOGLE_MAPS_SERVER_KEY,
     enabled: env.GOOGLE_MAPS_SERVER_KEY.length > 0,
   },
+  apns: {
+    teamId: env.APNS_TEAM_ID,
+    keyId: env.APNS_KEY_ID,
+    // .p8 keys pasted into env dashboards usually arrive with literal "\n"
+    // sequences — normalize them back into real newlines for the signer.
+    privateKey: env.APNS_PRIVATE_KEY.replace(/\\n/g, '\n'),
+    bundleId: env.APNS_BUNDLE_ID,
+    sandbox: env.APNS_USE_SANDBOX,
+    enabled:
+      env.APNS_TEAM_ID.length > 0 && env.APNS_KEY_ID.length > 0 && env.APNS_PRIVATE_KEY.length > 0,
+  },
   uploads: {
     // Trailing slash trimmed so route code can safely join `${url}/storage/...`.
     url: env.SUPABASE_URL.replace(/\/+$/, ''),
@@ -169,6 +196,15 @@ if (isProd && !env.GOOGLE_MAPS_SERVER_KEY) {
 // Uploads degrade softly (the /api/uploads route 503s and the app hides
 // photo/avatar upload), but a silently-blank pair in prod means no favor photos
 // or avatars at all — make it loud in the boot log (like maps.serverKey above).
+// Live Activities degrade softly (the lock-screen card just never moves past
+// its start frame), but that reads as "broken tracking" to a member — be loud.
+if (isProd && !(env.APNS_TEAM_ID && env.APNS_KEY_ID && env.APNS_PRIVATE_KEY)) {
+  // eslint-disable-next-line no-console
+  console.warn(
+    '⚠️  APNS_TEAM_ID / APNS_KEY_ID / APNS_PRIVATE_KEY not set — lock-screen Live Activities will not receive ETA/status updates.',
+  );
+}
+
 if (isProd && (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY)) {
   // eslint-disable-next-line no-console
   console.warn(
